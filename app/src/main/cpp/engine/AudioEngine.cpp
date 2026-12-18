@@ -1,9 +1,14 @@
 #include "AudioEngine.h"
 
 #include <android/log.h>
+#include <unistd.h>
 
+#include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstring>
+
+#include "../dsp/DspModule.h"
 
 #define LOG_TAG "SaturnEngine"
 #define LOGE(...) __android_log_print(ANDROID_LOG_ERROR, LOG_TAG, __VA_ARGS__)
@@ -13,14 +18,23 @@ namespace saturn {
 
 namespace {
 constexpr double kTwoPi = 6.283185307179586476925286766559;
-constexpr float kGainSmooth = 0.002f;  // ~10 ms one-pole ramp at 48 kHz, avoids clicks
+constexpr int kPrepareMaxFrames = 2048;
 }  // namespace
 
-AudioEngine::AudioEngine() : mRing(1u << 17) {}  // 131072 floats ~ 1.4 s of stereo @ 48 kHz
+AudioEngine::AudioEngine() {
+    mChain.prepare(48000.0, kPrepareMaxFrames);
+    mAnalyzer.prepare(48000.0);
+    mPlayer.setOutputSampleRate(48000.0);
+    applyReplayGainConfig();
+}
 
-AudioEngine::~AudioEngine() { stop(); }
+AudioEngine::~AudioEngine() {
+    stop();
+    std::lock_guard<std::mutex> lock(mIrThreadMutex);
+    if (mIrThread.joinable()) mIrThread.join();
+}
 
-bool AudioEngine::open() {
+bool AudioEngine::open(int32_t preferredSampleRate) {
     oboe::AudioStreamBuilder builder;
     builder.setDirection(oboe::Direction::Output)
         ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
@@ -32,16 +46,35 @@ bool AudioEngine::open() {
         ->setDataCallback(this)
         ->setErrorCallback(this);
 
+    if (preferredSampleRate > 0) {
+        builder.setSampleRate(preferredSampleRate);
+    }
+
     oboe::Result r = builder.openStream(mStream);
     if (r != oboe::Result::OK) {
         LOGE("openStream failed: %s", oboe::convertToText(r));
         mStream.reset();
         return false;
     }
-    mSampleRate.store(mStream->getSampleRate());
-    mStream->setBufferSizeInFrames(mStream->getFramesPerBurst() * 2);
-    LOGI("opened: %d Hz, burst %d, buffer %d", mStream->getSampleRate(),
-         mStream->getFramesPerBurst(), mStream->getBufferSizeInFrames());
+
+    const int32_t sr = mStream->getSampleRate();
+    const int32_t burst = std::max(1, mStream->getFramesPerBurst());
+    mStream->setBufferSizeInFrames(burst * 2);
+    const int32_t bufSize = mStream->getBufferSizeInFrames();
+    const int32_t sharing = (mStream->getSharingMode() == oboe::SharingMode::Exclusive) ? 0 : 1;
+
+    mSampleRate.store(sr, std::memory_order_relaxed);
+    mFramesPerBurst.store(burst, std::memory_order_relaxed);
+    mBufferSizeFrames.store(bufSize, std::memory_order_relaxed);
+    mSharingMode.store(sharing, std::memory_order_relaxed);
+    mFtZInitialized.store(false, std::memory_order_relaxed);
+
+    mChain.prepare(static_cast<double>(sr), kPrepareMaxFrames);
+    mAnalyzer.prepare(static_cast<double>(sr));
+    mPlayer.setOutputSampleRate(static_cast<double>(sr));
+
+    LOGI("opened: %d Hz, burst %d, buffer %d, sharing=%s", sr, burst, bufSize,
+         sharing == 0 ? "exclusive" : "shared");
     return true;
 }
 
@@ -50,8 +83,16 @@ bool AudioEngine::start() {
     if (mStream) return true;
     mWantPlaying.store(true);
     mPhase = 0.0;
-    mGainSmooth = 0.0f;
-    if (!open()) return false;
+
+    int32_t desiredRate = 0;
+    if (mParams.getBool(ParamId::BitPerfectMode) && !mParams.getBool(ParamId::EnhancementEnabled)) {
+        const auto info = mPlayer.currentTrackInfo();
+        if (info.sampleRate >= 44100 && info.sampleRate <= 192000) {
+            desiredRate = info.sampleRate;
+        }
+    }
+
+    if (!open(desiredRate)) return false;
     oboe::Result r = mStream->requestStart();
     if (r != oboe::Result::OK) {
         LOGE("requestStart failed: %s", oboe::convertToText(r));
@@ -72,6 +113,101 @@ void AudioEngine::stop() {
     }
 }
 
+void AudioEngine::setGain(float g) {
+    mParams.set(ParamId::OutputGain, g);
+}
+
+void AudioEngine::setParam(int id, float value) {
+    mParams.setByIndex(id, value);
+    if (id == static_cast<int>(ParamId::ReplayGainMode) ||
+        id == static_cast<int>(ParamId::ReplayGainPreampDb) ||
+        id == static_cast<int>(ParamId::ReplayGainFallbackDb) ||
+        id == static_cast<int>(ParamId::ReplayGainPreventClip)) {
+        applyReplayGainConfig();
+    } else if (id == static_cast<int>(ParamId::CrossfadeSeconds)) {
+        mPlayer.transport().setCrossfadeSeconds(mParams.get(ParamId::CrossfadeSeconds));
+    } else if (id == static_cast<int>(ParamId::PlaybackSpeed)) {
+        mPlayer.transport().setSpeed(mParams.get(ParamId::PlaybackSpeed));
+    }
+}
+
+float AudioEngine::getParam(int id) const {
+    return mParams.getByIndex(id);
+}
+
+void AudioEngine::applyReplayGainConfig() {
+    ReplayGainConfig cfg;
+    const int mode = std::clamp(static_cast<int>(std::llround(mParams.get(ParamId::ReplayGainMode))), 0, 2);
+    cfg.mode = static_cast<ReplayGainMode>(mode);
+    cfg.preampDb = mParams.get(ParamId::ReplayGainPreampDb);
+    cfg.fallbackPreampDb = mParams.get(ParamId::ReplayGainFallbackDb);
+    cfg.preventClipping = mParams.getBool(ParamId::ReplayGainPreventClip);
+    mPlayer.setReplayGainConfig(cfg);
+}
+
+bool AudioEngine::loadTrackPath(const std::string& path) {
+    if (!mPlayer.loadTrackPath(path)) return false;
+    setSource(Source::Player);
+    return true;
+}
+
+bool AudioEngine::loadTrackFd(int fd, int64_t offset, int64_t length, bool takeOwnership,
+                              const std::string& hintExt) {
+    if (!mPlayer.loadTrackFd(fd, offset, length, takeOwnership, hintExt)) return false;
+    setSource(Source::Player);
+    return true;
+}
+
+bool AudioEngine::preloadNextFd(int fd, int64_t offset, int64_t length, bool takeOwnership,
+                                const std::string& hintExt) {
+    return mPlayer.preloadNextFd(fd, offset, length, takeOwnership, hintExt);
+}
+
+void AudioEngine::playTrack() {
+    setSource(Source::Player);
+    mPlayer.play();
+    start();
+}
+
+void AudioEngine::pauseTrack() {
+    mPlayer.pause();
+}
+
+void AudioEngine::stopTrack() {
+    mPlayer.stop();
+}
+
+void AudioEngine::seekSeconds(double seconds) {
+    mPlayer.seekSeconds(seconds);
+}
+
+void AudioEngine::loadConvolverIrPathAsync(const std::string& path) {
+    std::lock_guard<std::mutex> lock(mIrThreadMutex);
+    if (mIrThread.joinable()) mIrThread.join();
+    mIrThread = std::thread([this, path]() {
+        const bool ok = mChain.convolver().loadIrPath(path);
+        LOGI("IR path load %s: %s", ok ? "OK" : "FAILED", path.c_str());
+    });
+}
+
+void AudioEngine::loadConvolverIrFdAsync(int fd, int64_t offset, int64_t length) {
+    if (fd < 0) return;
+    const int dupFd = ::dup(fd);
+    if (dupFd < 0) return;
+
+    std::lock_guard<std::mutex> lock(mIrThreadMutex);
+    if (mIrThread.joinable()) mIrThread.join();
+    mIrThread = std::thread([this, dupFd, offset, length]() {
+        const bool ok = mChain.convolver().loadIrFd(dupFd, offset, length, true);
+        LOGI("IR fd load %s (parts=%d, ch=%d)", ok ? "OK" : "FAILED",
+             mChain.convolver().irPartitions(), mChain.convolver().irChannels());
+    });
+}
+
+void AudioEngine::clearConvolverIr() {
+    mChain.convolver().clearIr();
+}
+
 int32_t AudioEngine::deviceXruns() {
     std::lock_guard<std::mutex> lock(mControlMutex);
     if (!mStream) return -1;
@@ -79,44 +215,69 @@ int32_t AudioEngine::deviceXruns() {
     return r ? r.value() : -1;
 }
 
+OutputInfo AudioEngine::outputInfo() {
+    OutputInfo info;
+    info.sampleRate = mSampleRate.load(std::memory_order_relaxed);
+    info.framesPerBurst = mFramesPerBurst.load(std::memory_order_relaxed);
+    info.bufferSizeFrames = mBufferSizeFrames.load(std::memory_order_relaxed);
+    info.sharingMode = mSharingMode.load(std::memory_order_relaxed);
+    info.xruns = deviceXruns();
+    info.ringUnderruns = mPlayer.underruns();
+    info.latencyFrames = mChain.totalLatencySamples();
+    info.perfLoad = mPerfLoad.load(std::memory_order_relaxed);
+    return info;
+}
+
 oboe::DataCallbackResult AudioEngine::onAudioReady(oboe::AudioStream* /*stream*/, void* audioData,
                                                    int32_t numFrames) {
-    float* out = static_cast<float*>(audioData);
-    const float targetGain = mGain.load(std::memory_order_relaxed);
-    float g = mGainSmooth;
+    if (!mFtZInitialized.exchange(true, std::memory_order_relaxed)) {
+        enableFlushToZero();
+    }
 
+    const auto tStart = std::chrono::steady_clock::now();
+    float* out = static_cast<float*>(audioData);
+
+    // 1. Pull audio source into interleaved stereo float32 buffer
     if (mSource.load(std::memory_order_relaxed) == static_cast<int>(Source::Sine)) {
-        const double inc =
-            kTwoPi * mFreq.load(std::memory_order_relaxed) / static_cast<double>(mSampleRate.load(std::memory_order_relaxed));
+        const double sr = static_cast<double>(std::max(1, mSampleRate.load(std::memory_order_relaxed)));
+        const double inc = kTwoPi * mFreq.load(std::memory_order_relaxed) / sr;
         double phase = mPhase;
         for (int32_t i = 0; i < numFrames; ++i) {
-            g += (targetGain - g) * kGainSmooth;
-            const float s = static_cast<float>(std::sin(phase)) * g;
+            const float s = static_cast<float>(std::sin(phase));
             out[2 * i] = s;
             out[2 * i + 1] = s;
             phase += inc;
             if (phase >= kTwoPi) phase -= kTwoPi;
         }
         mPhase = phase;
+        mChain.setReplayGainLinear(1.0f);
     } else {
-        const size_t samples = static_cast<size_t>(numFrames) * 2;
-        const size_t got = mRing.pop(out, samples);
-        if (got < samples) {
-            std::memset(out + got, 0, (samples - got) * sizeof(float));
-            mUnderruns.fetch_add(1, std::memory_order_relaxed);
-        }
-        for (int32_t i = 0; i < numFrames; ++i) {
-            g += (targetGain - g) * kGainSmooth;
-            out[2 * i] *= g;
-            out[2 * i + 1] *= g;
-        }
+        mPlayer.renderFrames(out, numFrames);
+        mChain.setReplayGainLinear(mPlayer.currentReplayGainLinear());
     }
-    mGainSmooth = g;
+
+    // 2. Sync parameters once per block & run full 8-stage DSP chain
+    mChain.applyParams(mParams);
+    mChain.process(out, numFrames);
+
+    // 3. Push post-DSP signal to lock-free analyzer/meter tap
+    mAnalyzer.pushStereo(out, numFrames, mChain.limiter().gainReductionDb());
+
+    // 4. Measure callback duration vs buffer budget
+    const auto tEnd = std::chrono::steady_clock::now();
+    const double elapsedUs =
+        std::chrono::duration<double, std::micro>(tEnd - tStart).count();
+    const double sr = static_cast<double>(std::max(1, mSampleRate.load(std::memory_order_relaxed)));
+    const double budgetUs = (static_cast<double>(numFrames) / sr) * 1e6;
+    const float load = budgetUs > 1.0 ? static_cast<float>(elapsedUs / budgetUs) : 0.0f;
+    const float prevLoad = mPerfLoad.load(std::memory_order_relaxed);
+    mPerfLoad.store(prevLoad + (load - prevLoad) * 0.15f, std::memory_order_relaxed);
+
     return oboe::DataCallbackResult::Continue;
 }
 
 void AudioEngine::onErrorAfterClose(oboe::AudioStream* /*stream*/, oboe::Result error) {
-    // Headphones unplugged / route change: reopen on the new device.
+    // Headphones unplugged / Bluetooth route change: reopen on the new device.
     if (error != oboe::Result::ErrorDisconnected || !mWantPlaying.load()) return;
     std::lock_guard<std::mutex> lock(mControlMutex);
     mStream.reset();
