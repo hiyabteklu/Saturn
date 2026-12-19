@@ -1,40 +1,39 @@
-# Keep native JNI entry points and Saturn engine wrapper
--keep class com.saturn.player.NativeEngine { *; }
--keep class com.saturn.player.NativeEngine$* { *; }
+# ---- Saturn release rules (safe mode) ----
+# Release crashed on launch after R8 got aggressive. Everything in the app's own package is kept
+# unobfuscated (JNI, enums, Room, DataStore, Media3 service, widget, Compose state classes).
+# Libraries are still shrunk, so the APK stays lean.
+-keep class com.saturn.player.** { *; }
+-keepclassmembers enum * {
+    public static **[] values();
+    public static ** valueOf(java.lang.String);
+}
 -keepclasseswithmembernames class * {
     native <methods>;
 }
 
-# Keep Room entities & DAOs
--keep class com.saturn.player.data.** { *; }
+# Room, kept explicitly in case consumer rules are skipped
+-keep class * extends androidx.room.RoomDatabase { *; }
+-keep @androidx.room.Entity class * { *; }
+-keep @androidx.room.Dao class * { *; }
 
-# Keep Media3 session service & notification symbols
--keep class com.saturn.player.service.PlaybackService { *; }
--keep class com.saturn.player.widget.SaturnWidgetProvider { *; }
+# Media3 session service
+-keep class androidx.media3.session.** { *; }
+-keep class androidx.media3.common.** { *; }
 -dontwarn androidx.media3.**
 -dontwarn com.google.common.**
+-dontwarn com.google.errorprone.annotations.**
+-dontwarn javax.annotation.**
 
-# ---- Release hardening / size ----
-# Readable crash traces without shipping real source file names
--keepattributes SourceFile,LineNumberTable,Signature,InnerClasses,EnclosingMethod,*Annotation*
--renamesourcefileattribute SourceFile
+# Coroutines / DataStore
+-keepclassmembers class kotlinx.coroutines.** { volatile <fields>; }
+-dontwarn kotlinx.coroutines.**
+-keep class androidx.datastore.** { *; }
 
-# Flatten and shrink class/package names
--allowaccessmodification
--repackageclasses ''
+# Readable crash traces
+-keepattributes SourceFile,LineNumberTable,Signature,InnerClasses,EnclosingMethod,RuntimeVisibleAnnotations,*Annotation*,Kotlin*
 
-# Strip verbose/debug/info logging from release (warnings and errors stay)
+# Strip only verbose/debug logging (warnings and errors stay so crashes are visible)
 -assumenosideeffects class android.util.Log {
     public static int v(...);
     public static int d(...);
-    public static int i(...);
-}
-
-# Strip Kotlin parameter null-check boilerplate
--assumenosideeffects class kotlin.jvm.internal.Intrinsics {
-    public static void checkNotNull(...);
-    public static void checkNotNullParameter(...);
-    public static void checkNotNullExpressionValue(...);
-    public static void checkParameterIsNotNull(...);
-    public static void checkExpressionValueIsNotNull(...);
 }
