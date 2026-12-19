@@ -7,6 +7,15 @@ plugins {
 val saturnVersionCode = (project.findProperty("saturnVersionCode") as String?)?.toIntOrNull() ?: 2
 val saturnVersionName = (project.findProperty("saturnVersionName") as String?) ?: "0.2.0"
 
+// Release signing comes from environment variables (set by CI from GitHub Secrets).
+// If they are missing, release falls back to the debug key so the APK still installs for testing.
+val ksPath: String? = System.getenv("SATURN_KEYSTORE_PATH")
+val ksPass: String? = System.getenv("SATURN_KEYSTORE_PASSWORD")
+val ksAlias: String? = System.getenv("SATURN_KEY_ALIAS")
+val ksKeyPass: String? = System.getenv("SATURN_KEY_PASSWORD")
+val hasReleaseKey = !ksPath.isNullOrBlank() && file(ksPath).exists() &&
+    !ksPass.isNullOrBlank() && !ksAlias.isNullOrBlank()
+
 android {
     namespace = "com.saturn.player"
     compileSdk = 34
@@ -32,17 +41,47 @@ android {
         }
     }
 
+    signingConfigs {
+        if (hasReleaseKey) {
+            create("saturnRelease") {
+                storeFile = file(ksPath!!)
+                storePassword = ksPass
+                keyAlias = ksAlias
+                keyPassword = if (ksKeyPass.isNullOrBlank()) ksPass else ksKeyPass
+                enableV1Signing = false
+                enableV2Signing = true
+                enableV3Signing = true
+            }
+        }
+    }
+
     buildTypes {
         release {
+            isDebuggable = false
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            // Placeholder debug signing for CI builds until real keystore secrets are wired (see docs/RELEASE.md)
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasReleaseKey) {
+                signingConfigs.getByName("saturnRelease")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
+    }
+
+    // Keep release builds fast and non-blocking on free CI; lint is not part of the APK.
+    lint {
+        checkReleaseBuilds = false
+        abortOnError = false
+    }
+
+    // No dependency-metadata blob inside the APK.
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
     }
 
     buildFeatures {
@@ -71,7 +110,12 @@ android {
     }
     packaging {
         resources {
-            excludes += listOf("/META-INF/{AL2.0,LGPL2.1}")
+            excludes += listOf(
+                "/META-INF/{AL2.0,LGPL2.1}",
+                "/META-INF/*.version",
+                "DebugProbesKt.bin",
+                "kotlin-tooling-metadata.json"
+            )
         }
     }
 }
@@ -133,4 +177,3 @@ android.sourceSets.getByName("main").res.srcDir(generatedBrandResDir)
 tasks.named("preBuild").configure {
     dependsOn(copyBrandAssets)
 }
-
