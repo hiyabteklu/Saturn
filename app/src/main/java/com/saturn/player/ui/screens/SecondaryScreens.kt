@@ -62,11 +62,10 @@ fun OnboardingScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
-                Icon(
-                    SaturnIcons.SaturnDisc,
-                    contentDescription = null,
-                    tint = palette.textPrimary,
-                    modifier = Modifier.size(64.dp)
+                com.saturn.player.ui.components.SaturnMark(
+                    size = 152.dp,
+                    animated = true,
+                    contentDescription = "Saturn"
                 )
                 Text("SATURN", style = SaturnType.TitleLarge, color = palette.textPrimary)
                 Text(

@@ -79,12 +79,14 @@ fun LibraryScreen(
     onCreatePlaylist: (String) -> Unit,
     onRequestImportM3u: () -> Unit,
     onRescan: () -> Unit,
+    initialTab: Int = 0,
+    onOpenDrawer: () -> Unit = {},
     contentPadding: PaddingValues
 ) {
     val palette = SaturnTheme.palette
     val scope = rememberCoroutineScope()
     var query by remember { mutableStateOf("") }
-    var activeTab by remember { mutableIntStateOf(0) }
+    var activeTab by remember(initialTab) { mutableIntStateOf(initialTab.coerceIn(0, LibraryFilter.entries.lastIndex)) }
     var showCreatePlaylist by remember { mutableStateOf(false) }
     var selectedTwoPaneGroup by remember { mutableStateOf<Pair<String, List<Track>>?>(null) }
 
@@ -119,21 +121,29 @@ fun LibraryScreen(
                         end = SaturnSpace.lg
                     )
             ) {
-                // Large glass search field
+                // Large glass search field + drawer menu button
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .glass(cornerRadius = 18.dp)
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Icon(
-                        imageVector = SaturnIcons.Search,
-                        contentDescription = "Search library",
-                        tint = palette.textTertiary,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    GlassIconButton(size = 44.dp, onClick = onOpenDrawer, contentDescription = "Open menu") {
+                        Icon(SaturnIcons.Menu, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(19.dp))
+                    }
+                    Row(
+                        modifier = Modifier
+                            .weight(1f)
+                            .glass(cornerRadius = 18.dp)
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = SaturnIcons.Search,
+                            contentDescription = "Search library",
+                            tint = palette.textTertiary,
+                            modifier = Modifier.size(18.dp)
+                        )
                     Box(modifier = Modifier.weight(1f)) {
                         if (query.isEmpty()) {
                             Text("Search tracks, albums, artists", style = SaturnType.Body, color = palette.textTertiary)
@@ -154,6 +164,7 @@ fun LibraryScreen(
                             tint = palette.textSecondary,
                             modifier = Modifier.size(18.dp).clickable { query = "" }
                         )
+                    }
                     }
                 }
 
@@ -462,11 +473,12 @@ private fun GroupRow(
 
 @Composable
 private fun EmptyLibraryCard(message: String, onRescan: () -> Unit) {
-    val palette = SaturnTheme.palette
     GlassPanel(modifier = Modifier.fillMaxWidth()) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text(message, style = SaturnType.Body, color = palette.textSecondary)
-            GlassChip("Scan Device Music", selected = true, onClick = onRescan)
+        Box(modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp), contentAlignment = Alignment.Center) {
+            com.saturn.player.ui.components.SaturnEmptyState(
+                message = message,
+                action = { GlassChip("Scan Device Music", selected = true, onClick = onRescan) }
+            )
         }
     }
 }

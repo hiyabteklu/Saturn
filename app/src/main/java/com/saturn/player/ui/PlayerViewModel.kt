@@ -529,8 +529,39 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { presetStore.updateSettings(transform) }
     }
 
+    fun resetAllSettings() {
+        viewModelScope.launch { presetStore.resetAllSettingsKeepLibrary() }
+    }
+
     fun setPresetForOutput(output: AudioOutputType, presetId: String) {
         viewModelScope.launch { presetStore.setPresetForOutput(output, presetId) }
+    }
+
+    fun readBassPulse(): Float {
+        val svc = service ?: return 0f
+        val bins = FloatArray(32)
+        val n = NativeEngine.getAnalyzer(bins)
+        if (n <= 0) return 0f
+        var sum = 0f
+        val count = minOf(4, n)
+        for (i in 0 until count) sum += bins[i]
+        // bins are roughly dB or normalized linear; clamp gracefully
+        val avg = sum / count
+        return if (avg < 0f) ((avg + 60f) / 60f).coerceIn(0f, 1f) else avg.coerceIn(0f, 1f)
+    }
+
+    fun stopAndQuit(activity: android.app.Activity) {
+        val svc = service
+        if (svc != null && _isPlaying.value) {
+            svc.togglePlayPause()
+        }
+        val ctx = getApplication<Application>()
+        if (bound) {
+            runCatching { ctx.unbindService(connection) }
+            bound = false
+        }
+        runCatching { ctx.stopService(Intent(ctx, PlaybackService::class.java)) }
+        activity.finishAndRemoveTask()
     }
 
     // Playlists

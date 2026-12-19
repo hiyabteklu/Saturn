@@ -1,5 +1,6 @@
 package com.saturn.player.ui.components
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
@@ -8,10 +9,11 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -39,9 +41,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -124,19 +129,50 @@ enum class SaturnTab(val route: String, val label: String, val icon: ImageVector
     LIBRARY("library", "Library", SaturnIcons.Library),
     NOW_PLAYING("now_playing", "Now Playing", SaturnIcons.SaturnDisc),
     SOUND("sound", "Sound", SaturnIcons.Sliders),
-    SETTINGS("settings", "Settings", SaturnIcons.Settings)
+    MORE("more", "More", SaturnIcons.More)
 }
 
-/** Floating glass navigation pill (64 dp tall, 20 dp side margins, sliding glass puck). */
+/**
+ * Floating glass navigation pill (docs/NAV_UI_SPLASH.md §3.2):
+ * 64 dp tall, 20 dp side margins, 5 destinations (Home, Library, Now Playing, Sound, More),
+ * sliding glass puck, label on selected tab, bass-reactive spinning Saturn center icon,
+ * dot badge on Sound when Signature is active, and scanning ring on Library.
+ */
 @Composable
 fun GlassNavBar(
     currentRoute: String,
     onNavigate: (SaturnTab) -> Unit,
-    modifier: Modifier = Modifier
+    onOpenMore: () -> Unit,
+    modifier: Modifier = Modifier,
+    isPlaying: Boolean = false,
+    bassPulse: Float = 0f,
+    bassPulseEnabled: Boolean = true,
+    signatureActive: Boolean = false,
+    scanning: Boolean = false
 ) {
     val palette = SaturnTheme.palette
+    val haptics = LocalHapticFeedback.current
     val tabs = SaturnTab.entries
-    val activeIdx = tabs.indexOfFirst { it.route == currentRoute }.coerceAtLeast(0)
+    val activeIdx = tabs.indexOfFirst { it.route == currentRoute }.takeIf { it >= 0 } ?: 0
+    val reduceMotion = SaturnTheme.reduceMotion
+
+    val spinDeg = if (isPlaying && !reduceMotion) {
+        val inf = rememberInfiniteTransition(label = "nav_saturn_spin")
+        val deg by inf.animateFloat(
+            initialValue = 0f,
+            targetValue = 360f,
+            animationSpec = infiniteRepeatable(tween(14_000, easing = LinearEasing), RepeatMode.Restart),
+            label = "nav_spin_deg"
+        )
+        deg
+    } else {
+        0f
+    }
+    val pulseScale = if (bassPulseEnabled && !reduceMotion && isPlaying) {
+        1f + bassPulse.coerceIn(0f, 1f) * 0.08f
+    } else {
+        1f
+    }
 
     BoxWithConstraints(
         modifier = modifier
@@ -150,7 +186,7 @@ fun GlassNavBar(
         val tabW = maxWidth / tabs.size
         val puckOffset by animateDpAsState(
             targetValue = tabW * activeIdx,
-            animationSpec = if (SaturnTheme.reduceMotion) tween(0) else tween(200),
+            animationSpec = if (reduceMotion) tween(0) else tween(200),
             label = "nav_puck"
         )
 
@@ -159,37 +195,96 @@ fun GlassNavBar(
             modifier = Modifier
                 .offset(x = puckOffset + 4.dp)
                 .width(tabW - 8.dp)
-                .height(48.dp)
-                .glass(cornerRadius = 24.dp, selected = true, glowActive = true)
+                .height(50.dp)
+                .glass(cornerRadius = 25.dp, selected = true, glowActive = true)
         )
 
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             tabs.forEach { tab ->
                 val selected = tab.route == currentRoute
-                val iconSize = if (tab == SaturnTab.NOW_PLAYING) 26.dp else 21.dp
+                val isCenter = tab == SaturnTab.NOW_PLAYING
+                val iconTint by animateColorAsState(
+                    targetValue = if (selected) palette.textPrimary else palette.textTertiary,
+                    animationSpec = tween(160),
+                    label = "nav_tint_${tab.name}"
+                )
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .height(52.dp)
+                        .height(54.dp)
                         .clickable(
                             role = Role.Tab,
                             onClickLabel = tab.label
-                        ) { onNavigate(tab) },
+                        ) {
+                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            if (tab == SaturnTab.MORE) onOpenMore() else onNavigate(tab)
+                        },
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = tab.icon,
-                        contentDescription = tab.label,
-                        tint = if (selected) palette.textPrimary else palette.textTertiary,
-                        modifier = Modifier.size(iconSize)
-                    )
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Box(contentAlignment = Alignment.TopEnd) {
+                            Icon(
+                                imageVector = tab.icon,
+                                contentDescription = tab.label,
+                                tint = iconTint,
+                                modifier = Modifier
+                                    .size(if (isCenter) 26.dp else 20.dp)
+                                    .then(
+                                        if (isCenter) {
+                                            Modifier.graphicsLayer {
+                                                rotationZ = spinDeg
+                                                scaleX = pulseScale
+                                                scaleY = pulseScale
+                                            }
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
+                            )
+                            if (tab == SaturnTab.SOUND && signatureActive) {
+                                Box(
+                                    modifier = Modifier
+                                        .offset(x = 3.dp, y = (-2).dp)
+                                        .size(6.dp)
+                                        .clip(CircleShape)
+                                        .background(palette.textPrimary)
+                                )
+                            }
+                            if (tab == SaturnTab.LIBRARY && scanning) {
+                                Box(
+                                    modifier = Modifier
+                                        .offset(x = 3.dp, y = (-2).dp)
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(palette.warn)
+                                )
+                            }
+                        }
+                        if (selected) {
+                            Spacer(Modifier.height(2.dp))
+                            Text(
+                                text = if (tab == SaturnTab.NOW_PLAYING) "Playing" else tab.label,
+                                style = SaturnType.LabelCaps,
+                                color = palette.textPrimary,
+                                maxLines = 1
+                            )
+                        }
+                    }
                 }
             }
         }
     }
 }
 
-/** Floating 56 dp MiniPlayer bar with thin bottom progress line and swipe-up to open Now Playing. */
+/**
+ * Floating 56 dp MiniPlayer bar (docs/NAV_UI_SPLASH.md §3.2):
+ * swipe up opens Now Playing, swipe left/right skips next/prev,
+ * long-press opens quick sound popover (A/B, Signature, Output chip).
+ */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MiniPlayer(
     track: Track,
@@ -197,6 +292,9 @@ fun MiniPlayer(
     progress: Float,
     onTogglePlay: () -> Unit,
     onOpenNowPlaying: () -> Unit,
+    onNext: () -> Unit = {},
+    onPrevious: () -> Unit = {},
+    onLongPressSound: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val palette = SaturnTheme.palette
@@ -208,19 +306,35 @@ fun MiniPlayer(
             .height(56.dp)
             .glass(cornerRadius = SaturnShape.MiniPlayerRadius, selected = true)
             .pointerInput(Unit) {
-                var accum = 0f
+                var accumY = 0f
                 detectVerticalDragGestures(
-                    onDragStart = { accum = 0f },
+                    onDragStart = { accumY = 0f },
                     onVerticalDrag = { _, dy ->
-                        accum += dy
-                        if (accum < -36f) {
-                            accum = 0f
+                        accumY += dy
+                        if (accumY < -36f) {
+                            accumY = 0f
                             onOpenNowPlaying()
                         }
                     }
                 )
             }
-            .clickable(onClick = onOpenNowPlaying)
+            .pointerInput(Unit) {
+                var accumX = 0f
+                detectHorizontalDragGestures(
+                    onDragStart = { accumX = 0f },
+                    onDragEnd = {
+                        if (accumX < -64f) onNext()
+                        else if (accumX > 64f) onPrevious()
+                        accumX = 0f
+                    },
+                    onDragCancel = { accumX = 0f },
+                    onHorizontalDrag = { _, dx -> accumX += dx }
+                )
+            }
+            .combinedClickable(
+                onClick = onOpenNowPlaying,
+                onLongClick = onLongPressSound
+            )
     ) {
         Row(
             modifier = Modifier
@@ -230,7 +344,13 @@ fun MiniPlayer(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            AlbumArtThumb(artUri = track.artUri, size = 40.dp, cornerRadius = 14.dp)
+            AlbumArtThumb(
+                artUri = track.artUri,
+                trackId = track.id,
+                title = track.title,
+                size = 40.dp,
+                cornerRadius = 14.dp
+            )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = track.title,
@@ -285,21 +405,21 @@ fun AlbumArtThumb(
     artUri: String?,
     modifier: Modifier = Modifier,
     size: androidx.compose.ui.unit.Dp = 44.dp,
-    cornerRadius: androidx.compose.ui.unit.Dp = 12.dp
+    cornerRadius: androidx.compose.ui.unit.Dp = 12.dp,
+    trackId: Long = 0L,
+    title: String = "S"
 ) {
-    val palette = SaturnTheme.palette
     Box(
         modifier = modifier
             .size(size)
-            .clip(RoundedCornerShape(cornerRadius))
-            .background(palette.surfaceRaised),
+            .clip(RoundedCornerShape(cornerRadius)),
         contentAlignment = Alignment.Center
     ) {
-        Icon(
-            imageVector = SaturnIcons.SaturnDisc,
-            contentDescription = null,
-            tint = palette.textTertiary.copy(alpha = 0.6f),
-            modifier = Modifier.size(size * 0.48f)
+        TrackCoverFallback(
+            trackId = trackId,
+            title = title,
+            size = size,
+            cornerRadius = cornerRadius
         )
         if (!artUri.isNullOrBlank()) {
             AsyncImage(
@@ -345,7 +465,13 @@ fun TrackRow(
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Box(contentAlignment = Alignment.Center) {
-            AlbumArtThumb(artUri = track.artUri, size = 44.dp, cornerRadius = 12.dp)
+            AlbumArtThumb(
+                artUri = track.artUri,
+                trackId = track.id,
+                title = track.title,
+                size = 44.dp,
+                cornerRadius = 12.dp
+            )
             if (isCurrent) {
                 Box(
                     modifier = Modifier
@@ -431,3 +557,10 @@ fun formatMs(ms: Long): String {
 }
 
 fun formatSec(sec: Double): String = formatMs((sec.coerceAtLeast(0.0) * 1000.0).toLong())
+
+fun formatDurationSummary(totalMs: Long): String {
+    val totalMin = (totalMs / 60_000L).coerceAtLeast(0L)
+    val hours = totalMin / 60L
+    val mins = totalMin % 60L
+    return if (hours > 0) "${hours} h ${mins} min" else "${mins} min"
+}

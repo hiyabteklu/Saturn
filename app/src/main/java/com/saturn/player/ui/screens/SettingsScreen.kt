@@ -2,51 +2,495 @@ package com.saturn.player.ui.screens
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import com.saturn.player.BuildConfig
+import com.saturn.player.NativeEngine.ParamId
 import com.saturn.player.data.AppSettings
 import com.saturn.player.data.AudioOutputType
+import com.saturn.player.data.OutputClass
 import com.saturn.player.data.ThemeMode
 import com.saturn.player.prefs.PresetStore
 import com.saturn.player.prefs.SoundPreset
+import com.saturn.player.ui.DspParamSnapshot
+import com.saturn.player.ui.EngineTelemetry
 import com.saturn.player.ui.components.GlassChip
+import com.saturn.player.ui.components.GlassIconButton
 import com.saturn.player.ui.components.GlassPanel
-import com.saturn.player.ui.components.GlassSlider
-import com.saturn.player.ui.components.GlassSwitch
+import com.saturn.player.ui.components.SaturnMark
+import com.saturn.player.ui.components.glass
+import com.saturn.player.ui.icons.SaturnIcons
+import com.saturn.player.ui.theme.SaturnShape
 import com.saturn.player.ui.theme.SaturnSpace
 import com.saturn.player.ui.theme.SaturnTheme
 import com.saturn.player.ui.theme.SaturnType
+import java.nio.charset.Charset
 import java.util.Locale
 
-/** Grouped glass Settings screen (docs/DESIGN.md §7). Silver Mist light theme is last. */
+enum class SettingsCategory(
+    val title: String,
+    val subtitle: String,
+    val icon: ImageVector,
+    val keywords: List<String>
+) {
+    PLAYBACK("Playback", "Fade, resume, crossfade, gapless, speed", SaturnIcons.Play,
+        listOf("fade", "resume", "crossfade", "gapless", "gap", "replaygain", "preamp", "pitch", "balance", "mono", "rewind", "skip", "sleep", "silence", "launch")),
+    SOUND_OUTPUT("Sound & Output", "Master DSP, sample rate, DSD, limiter", SaturnIcons.Sliders,
+        listOf("enhancement", "signature", "output", "high-res", "sample rate", "dsd", "bit-perfect", "limiter", "ceiling", "safe", "volume", "xruns", "cpu", "buffer")),
+    LIBRARY("Library", "Folders, short files, sort, scan", SaturnIcons.Library,
+        listOf("folders", "scan", "rescan", "short", "length", "sort", "album artist", "exclude")),
+    TAGS_LYRICS("Tags & Lyrics", "Character set preview, art, lyrics size", SaturnIcons.Lyrics,
+        listOf("charset", "tag", "unicode", "arabic", "greek", "turkish", "thai", "vietnamese", "art", "lyrics", "lrc", "font", "screen")),
+    HEADSET_BT("Headset & Bluetooth", "Auto-start, buttons, shake gestures", SaturnIcons.Headphones,
+        listOf("headset", "bluetooth", "unplug", "call", "button", "press", "shake", "gesture", "sensitivity")),
+    APPEARANCE("Appearance", "Theme, splash, motion, visualizer, language", SaturnIcons.Palette,
+        listOf("theme", "navy", "amoled", "silver mist", "transparency", "motion", "splash", "background", "spectrum", "bass", "pulse", "font", "haptics", "language", "amharic")),
+    STORAGE_TRANSFER("Storage & Transfer", "Wi-Fi transfer, cache, backups", SaturnIcons.Wifi,
+        listOf("wifi", "transfer", "port", "pin", "cache", "backup", "restore", "export", "import")),
+    NOTIFICATIONS("Notifications & Widget", "Notification style, lock screen, widget", SaturnIcons.Bell,
+        listOf("notification", "lock", "widget", "opacity", "style")),
+    ADVANCED("Advanced & Developer", "Workbench, buffer multiplier, reset", SaturnIcons.Code,
+        listOf("developer", "workbench", "buffer", "logging", "reset", "export", "import", "json")),
+    ABOUT("About", "Version, Saturn mark, licences", SaturnIcons.Info,
+        listOf("version", "about", "licence", "oboe", "media3", "saturn"))
+}
+
+private data class SettingSearchEntry(
+    val category: SettingsCategory,
+    val title: String,
+    val description: String
+)
+
+private val SEARCH_INDEX = listOf(
+    SettingSearchEntry(SettingsCategory.PLAYBACK, "Fade on pause / resume", "Smooth 180 ms fade without clicks"),
+    SettingSearchEntry(SettingsCategory.PLAYBACK, "Resume threshold", "Remember position for long tracks"),
+    SettingSearchEntry(SettingsCategory.PLAYBACK, "Manual crossfade", "Crossfade when skipping manually"),
+    SettingSearchEntry(SettingsCategory.PLAYBACK, "Crossfade time", "Auto-advance overlap duration"),
+    SettingSearchEntry(SettingsCategory.PLAYBACK, "Gapless playback", "No silence between album tracks"),
+    SettingSearchEntry(SettingsCategory.PLAYBACK, "Gap time", "Silence inserted when gapless is off"),
+    SettingSearchEntry(SettingsCategory.PLAYBACK, "ReplayGain mode", "Off, Track, or Album loudness"),
+    SettingSearchEntry(SettingsCategory.PLAYBACK, "ReplayGain preamp", "Gain trim before DSP chain"),
+    SettingSearchEntry(SettingsCategory.PLAYBACK, "Pitch correction", "Preserve pitch on speed change"),
+    SettingSearchEntry(SettingsCategory.PLAYBACK, "Balance", "Stereo L/R constant-power balance"),
+    SettingSearchEntry(SettingsCategory.PLAYBACK, "Mono output", "Sum stereo cleanly to both ears"),
+    SettingSearchEntry(SettingsCategory.PLAYBACK, "FF / REW interval", "Skip step seconds"),
+    SettingSearchEntry(SettingsCategory.PLAYBACK, "Stop after current", "Pause once track ends"),
+    SettingSearchEntry(SettingsCategory.PLAYBACK, "Skip silence", "Trim silent intros/outros"),
+    SettingSearchEntry(SettingsCategory.PLAYBACK, "Default sleep timer", "Preset minutes for sleep timer"),
+    SettingSearchEntry(SettingsCategory.PLAYBACK, "Open player on launch", "Jump to Now Playing if active"),
+
+    SettingSearchEntry(SettingsCategory.SOUND_OUTPUT, "Master enhancement", "Enable Saturn DSP chain"),
+    SettingSearchEntry(SettingsCategory.SOUND_OUTPUT, "Output class", "Auto or manual device tuning"),
+    SettingSearchEntry(SettingsCategory.SOUND_OUTPUT, "Native sample rate", "Match source rate when supported"),
+    SettingSearchEntry(SettingsCategory.SOUND_OUTPUT, "DSD to PCM rate", "Target conversion rate"),
+    SettingSearchEntry(SettingsCategory.SOUND_OUTPUT, "Bit-perfect mode", "Bypass enhancements when possible"),
+    SettingSearchEntry(SettingsCategory.SOUND_OUTPUT, "Limiter ceiling", "Final lookahead safety ceiling"),
+    SettingSearchEntry(SettingsCategory.SOUND_OUTPUT, "Safe start volume", "Low initial output gain"),
+    SettingSearchEntry(SettingsCategory.SOUND_OUTPUT, "Auto-switch output preset", "Swap preset on route change"),
+
+    SettingSearchEntry(SettingsCategory.LIBRARY, "Minimum track length", "Skip very short clips"),
+    SettingSearchEntry(SettingsCategory.LIBRARY, "Hide short files", "Exclude notifications & ringtones"),
+    SettingSearchEntry(SettingsCategory.LIBRARY, "Default sort order", "Title, Artist, Album, Added, Duration"),
+    SettingSearchEntry(SettingsCategory.LIBRARY, "Group by album artist", "Keep compilations unified"),
+    SettingSearchEntry(SettingsCategory.LIBRARY, "Rescan library", "Refresh MediaStore index"),
+
+    SettingSearchEntry(SettingsCategory.TAGS_LYRICS, "Tag character set", "Non-Unicode tag decoding + preview"),
+    SettingSearchEntry(SettingsCategory.TAGS_LYRICS, "Album art from tag", "Prefer embedded high-res covers"),
+    SettingSearchEntry(SettingsCategory.TAGS_LYRICS, "Lyrics sources", "Embedded tags and .lrc files"),
+    SettingSearchEntry(SettingsCategory.TAGS_LYRICS, "Lyric font size", "Text size in lyrics view"),
+    SettingSearchEntry(SettingsCategory.TAGS_LYRICS, "Keep screen on for lyrics", "Prevent sleep while reading"),
+
+    SettingSearchEntry(SettingsCategory.HEADSET_BT, "Auto-start on headset", "Play when wired headset connects"),
+    SettingSearchEntry(SettingsCategory.HEADSET_BT, "Auto-start on Bluetooth", "Play when BT audio connects"),
+    SettingSearchEntry(SettingsCategory.HEADSET_BT, "Ignore first BT Play", "Skip spurious AVRCP Play event"),
+    SettingSearchEntry(SettingsCategory.HEADSET_BT, "Pause on unplug", "Stop when headphones disconnect"),
+    SettingSearchEntry(SettingsCategory.HEADSET_BT, "Resume after call", "Continue after phone calls"),
+    SettingSearchEntry(SettingsCategory.HEADSET_BT, "Headset button actions", "Single / double / triple press"),
+    SettingSearchEntry(SettingsCategory.HEADSET_BT, "Shake gestures", "Shake device to skip or toggle"),
+
+    SettingSearchEntry(SettingsCategory.APPEARANCE, "Theme", "Navy, AMOLED Abyss, Silver Mist"),
+    SettingSearchEntry(SettingsCategory.APPEARANCE, "Reduce transparency", "Solid panels for battery & clarity"),
+    SettingSearchEntry(SettingsCategory.APPEARANCE, "Reduce motion", "Disable drifts, sweeps, and springs"),
+    SettingSearchEntry(SettingsCategory.APPEARANCE, "Splash animation", "Show animated Saturn intro"),
+    SettingSearchEntry(SettingsCategory.APPEARANCE, "Now Playing background", "Art blur, ambient, or solid"),
+    SettingSearchEntry(SettingsCategory.APPEARANCE, "Spectrum style", "Bars, Mirrored, Waveform, Scope, VU"),
+    SettingSearchEntry(SettingsCategory.APPEARANCE, "Nav icon bass pulse", "Pulse center Saturn mark on bass"),
+    SettingSearchEntry(SettingsCategory.APPEARANCE, "Font scale", "Scale UI text size"),
+    SettingSearchEntry(SettingsCategory.APPEARANCE, "Haptics", "Subtle tick feedback on controls"),
+    SettingSearchEntry(SettingsCategory.APPEARANCE, "Language", "System, English, Amharic"),
+
+    SettingSearchEntry(SettingsCategory.STORAGE_TRANSFER, "Wi-Fi transfer port", "Local upload server port"),
+    SettingSearchEntry(SettingsCategory.STORAGE_TRANSFER, "Wi-Fi auto-stop", "Idle shutdown timer"),
+    SettingSearchEntry(SettingsCategory.STORAGE_TRANSFER, "Playlist auto-backup", "Keep recent JSON snapshots"),
+    SettingSearchEntry(SettingsCategory.STORAGE_TRANSFER, "Backup keep count", "Number of snapshots retained"),
+
+    SettingSearchEntry(SettingsCategory.NOTIFICATIONS, "Notification style", "Compact or expanded Media3"),
+    SettingSearchEntry(SettingsCategory.NOTIFICATIONS, "Lock-screen controls", "Show playback controls"),
+    SettingSearchEntry(SettingsCategory.NOTIFICATIONS, "Widget style", "Glass Navy, Abyss Solid, Minimal"),
+    SettingSearchEntry(SettingsCategory.NOTIFICATIONS, "Widget opacity", "Adjust home widget alpha"),
+
+    SettingSearchEntry(SettingsCategory.ADVANCED, "Developer mode", "Expose DSP workbench"),
+    SettingSearchEntry(SettingsCategory.ADVANCED, "Audio buffer multiplier", "Oboe burst multiple"),
+    SettingSearchEntry(SettingsCategory.ADVANCED, "Debug logging", "Enable verbose diagnostics"),
+    SettingSearchEntry(SettingsCategory.ADVANCED, "Reset all settings", "Keep library, restore defaults")
+)
+
+/**
+ * Complete searchable 10-category glass Settings screen (docs/NAV_UI_SPLASH.md §4).
+ * Uses drill-in pages on phones and master-detail layout on tablets (>= 840 dp).
+ */
 @Composable
 fun SettingsScreen(
     settings: AppSettings,
+    dsp: DspParamSnapshot,
+    telemetry: EngineTelemetry,
+    activeOutputClass: OutputClass,
     outputPresetMap: Map<AudioOutputType, String>,
     userPresets: List<SoundPreset>,
+    initialCategory: SettingsCategory? = null,
     onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
+    onSetParam: (ParamId, Float) -> Unit,
+    onSelectOutputClass: (OutputClass) -> Unit,
+    onApplySignature: () -> Unit,
     onSetOutputPreset: (AudioOutputType, String) -> Unit,
     onRescanLibrary: () -> Unit,
+    onResetAllSettings: () -> Unit,
     onOpenDeveloperWorkbench: () -> Unit,
+    onOpenDrawer: () -> Unit = {},
     contentPadding: PaddingValues
 ) {
     val palette = SaturnTheme.palette
+    var selectedCategory by remember(initialCategory) { mutableStateOf(initialCategory) }
+    var searchQuery by remember { mutableStateOf("") }
+    var highlightedTitle by remember { mutableStateOf<String?>(null) }
+    var showResetAllConfirm by remember { mutableStateOf(false) }
+
+    val searchMatches = remember(searchQuery) {
+        val q = searchQuery.trim()
+        if (q.isEmpty()) emptyList()
+        else SEARCH_INDEX.filter {
+            it.title.contains(q, true) ||
+                it.description.contains(q, true) ||
+                it.category.title.contains(q, true)
+        }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val isTablet = maxWidth >= 840.dp
+        val activeCategory = selectedCategory ?: if (isTablet) SettingsCategory.PLAYBACK else null
+
+        val indexPane: @Composable (Modifier) -> Unit = { mod ->
+            Column(
+                modifier = mod
+                    .verticalScroll(rememberScrollState())
+                    .padding(
+                        top = contentPadding.calculateTopPadding() + SaturnSpace.md,
+                        bottom = contentPadding.calculateBottomPadding() + SaturnSpace.xxl,
+                        start = SaturnSpace.lg,
+                        end = SaturnSpace.lg
+                    ),
+                verticalArrangement = Arrangement.spacedBy(SaturnSpace.md)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    GlassIconButton(size = 40.dp, onClick = onOpenDrawer, contentDescription = "Open menu") {
+                        Icon(SaturnIcons.Menu, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(19.dp))
+                    }
+                    Text("SETTINGS", style = SaturnType.TitleLarge, color = palette.textPrimary)
+                }
+
+                // Search bar
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .glass(cornerRadius = 16.dp)
+                        .padding(horizontal = 14.dp, vertical = 11.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(SaturnIcons.Search, contentDescription = null, tint = palette.textTertiary, modifier = Modifier.size(18.dp))
+                    Box(modifier = Modifier.weight(1f)) {
+                        if (searchQuery.isEmpty()) {
+                            Text("Search all settings", style = SaturnType.Body, color = palette.textTertiary)
+                        }
+                        BasicTextField(
+                            value = searchQuery,
+                            onValueChange = { searchQuery = it },
+                            singleLine = true,
+                            textStyle = SaturnType.Body.copy(color = palette.textPrimary),
+                            cursorBrush = SolidColor(palette.textPrimary),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    if (searchQuery.isNotEmpty()) {
+                        Icon(
+                            SaturnIcons.Close,
+                            contentDescription = "Clear search",
+                            tint = palette.textSecondary,
+                            modifier = Modifier.size(18.dp).clickable { searchQuery = "" }
+                        )
+                    }
+                }
+
+                if (searchQuery.isNotBlank()) {
+                    if (searchMatches.isEmpty()) {
+                        GlassPanel(modifier = Modifier.fillMaxWidth()) {
+                            Text("No settings match \"$searchQuery\".", style = SaturnType.Body, color = palette.textTertiary)
+                        }
+                    } else {
+                        searchMatches.forEach { entry ->
+                            GlassPanel(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable {
+                                        selectedCategory = entry.category
+                                        highlightedTitle = entry.title
+                                        searchQuery = ""
+                                    },
+                                cornerRadius = 18.dp,
+                                contentPadding = 14.dp
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    Icon(entry.category.icon, contentDescription = null, tint = palette.textTitle, modifier = Modifier.size(18.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(entry.title, style = SaturnType.BodyMedium, color = palette.textPrimary)
+                                        Text("${entry.category.title} · ${entry.description}", style = SaturnType.Caption, color = palette.textTertiary)
+                                    }
+                                    Icon(SaturnIcons.ChevronRight, contentDescription = null, tint = palette.textTertiary, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    SettingsCategory.entries.forEach { cat ->
+                        val isSel = isTablet && cat == activeCategory
+                        GlassPanel(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    selectedCategory = cat
+                                    highlightedTitle = null
+                                },
+                            cornerRadius = 20.dp,
+                            selected = isSel,
+                            glowActive = isSel,
+                            contentPadding = 14.dp
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(14.dp)
+                            ) {
+                                Box(modifier = Modifier.size(34.dp), contentAlignment = Alignment.Center) {
+                                    Icon(cat.icon, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(20.dp))
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(cat.title, style = SaturnType.BodyMedium, color = palette.textPrimary)
+                                    Text(cat.subtitle, style = SaturnType.Caption, color = palette.textTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                Icon(SaturnIcons.ChevronRight, contentDescription = null, tint = palette.textTertiary, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        val detailPane: @Composable (SettingsCategory, Modifier, Boolean) -> Unit = { cat, mod, showBack ->
+            SettingsCategoryPage(
+                category = cat,
+                settings = settings,
+                dsp = dsp,
+                telemetry = telemetry,
+                activeOutputClass = activeOutputClass,
+                outputPresetMap = outputPresetMap,
+                userPresets = userPresets,
+                highlightedTitle = highlightedTitle,
+                showBack = showBack,
+                onBack = { selectedCategory = null; highlightedTitle = null },
+                onResetPage = { resetCategory(cat, onUpdateSettings, onSetParam) },
+                onUpdateSettings = onUpdateSettings,
+                onSetParam = onSetParam,
+                onSelectOutputClass = onSelectOutputClass,
+                onApplySignature = onApplySignature,
+                onSetOutputPreset = onSetOutputPreset,
+                onRescanLibrary = onRescanLibrary,
+                onRequestResetAll = { showResetAllConfirm = true },
+                onOpenDeveloperWorkbench = onOpenDeveloperWorkbench,
+                contentPadding = contentPadding,
+                modifier = mod
+            )
+        }
+
+        if (isTablet) {
+            Row(modifier = Modifier.fillMaxSize()) {
+                indexPane(Modifier.width(340.dp).fillMaxHeight())
+                detailPane(activeCategory ?: SettingsCategory.PLAYBACK, Modifier.weight(1f).fillMaxHeight(), false)
+            }
+        } else {
+            val cat = selectedCategory
+            if (cat == null) {
+                indexPane(Modifier.fillMaxSize())
+            } else {
+                detailPane(cat, Modifier.fillMaxSize(), true)
+            }
+        }
+    }
+
+    if (showResetAllConfirm) {
+        Dialog(onDismissRequest = { showResetAllConfirm = false }) {
+            GlassPanel(modifier = Modifier.fillMaxWidth(), cornerRadius = SaturnShape.PanelRadius, contentPadding = 20.dp) {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("RESET ALL SETTINGS", style = SaturnType.LabelCaps, color = palette.textTertiary)
+                    Text(
+                        "Restore every setting to its safe default? Your music library and playlists will be kept.",
+                        style = SaturnType.Body,
+                        color = palette.textSecondary
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                        GlassChip("Cancel", selected = false, onClick = { showResetAllConfirm = false })
+                        Spacer(Modifier.width(10.dp))
+                        GlassChip("Reset", selected = true, onClick = {
+                            onResetAllSettings()
+                            showResetAllConfirm = false
+                        })
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun resetCategory(
+    cat: SettingsCategory,
+    onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
+    onSetParam: (ParamId, Float) -> Unit
+) {
+    when (cat) {
+        SettingsCategory.PLAYBACK -> {
+            onUpdateSettings {
+                it.copy(
+                    fadeOnPauseResume = true, resumeThresholdMinutes = 10,
+                    manualCrossfadeEnabled = false, crossfadeSeconds = 0f,
+                    gaplessEnabled = true, gapSeconds = 0f, replayGainMode = 0,
+                    replayGainPreampDb = 0f, pitchCorrectionEnabled = true,
+                    defaultFfRewSeconds = 10, stopAfterCurrent = false,
+                    skipSilenceEnabled = false, defaultSleepMinutes = 30,
+                    openPlayerOnLaunch = false
+                )
+            }
+            onSetParam(ParamId.BALANCE, 0f)
+            onSetParam(ParamId.MONO_OUTPUT, 0f)
+        }
+        SettingsCategory.SOUND_OUTPUT -> {
+            onUpdateSettings {
+                it.copy(
+                    bitPerfectEnabled = false, autoOutputPreset = true,
+                    nativeSampleRateEnabled = true, dsdTargetRateHz = 88200,
+                    safeStartVolume = 0.2f
+                )
+            }
+            onSetParam(ParamId.ENHANCEMENT_ENABLED, 1f)
+            onSetParam(ParamId.LIMITER_CEILING_DB, -0.1f)
+        }
+        SettingsCategory.LIBRARY -> onUpdateSettings {
+            it.copy(minTrackLengthSec = 10, hideShortFiles = true, librarySortDefault = 0, groupByAlbumArtist = true, excludedFolders = "")
+        }
+        SettingsCategory.TAGS_LYRICS -> onUpdateSettings {
+            it.copy(tagCharset = "UTF-8", artFromTagEnabled = true, lyricSourcesMode = 0, lyricFontSizeSp = 16, keepScreenOnLyrics = false)
+        }
+        SettingsCategory.HEADSET_BT -> onUpdateSettings {
+            it.copy(
+                autoStartHeadset = false, autoStartBluetooth = false, ignoreFirstBtPlay = true,
+                pauseOnUnplug = true, resumeAfterCall = true,
+                headsetSinglePress = 0, headsetDoublePress = 1, headsetTriplePress = 2,
+                shakeGestureEnabled = false, shakeSensitivity = 0.5f, shakeAction = 1
+            )
+        }
+        SettingsCategory.APPEARANCE -> onUpdateSettings {
+            it.copy(
+                themeMode = ThemeMode.NAVY, reduceTransparency = false, reduceMotion = false,
+                splashAnimationEnabled = true, nowPlayingBgStyle = 0, spectrumStyle = 0,
+                navBassPulseEnabled = true, fontScale = 1.0f, hapticsEnabled = true, appLanguage = "system"
+            )
+        }
+        SettingsCategory.STORAGE_TRANSFER -> onUpdateSettings {
+            it.copy(wifiTransferPort = 8800, wifiTransferPin = "", wifiAutoStopMin = 10, playlistAutoBackupEnabled = true, playlistBackupKeepCount = 5)
+        }
+        SettingsCategory.NOTIFICATIONS -> onUpdateSettings {
+            it.copy(notificationStyle = 0, lockScreenControls = true, widgetStyle = 0, widgetOpacity = 0.92f)
+        }
+        SettingsCategory.ADVANCED -> onUpdateSettings {
+            it.copy(bufferMultiplier = 2, debugLoggingEnabled = false, developerMode = false)
+        }
+        SettingsCategory.ABOUT -> Unit
+    }
+}
+
+@Composable
+private fun SettingsCategoryPage(
+    category: SettingsCategory,
+    settings: AppSettings,
+    dsp: DspParamSnapshot,
+    telemetry: EngineTelemetry,
+    activeOutputClass: OutputClass,
+    outputPresetMap: Map<AudioOutputType, String>,
+    userPresets: List<SoundPreset>,
+    highlightedTitle: String?,
+    showBack: Boolean,
+    onBack: () -> Unit,
+    onResetPage: () -> Unit,
+    onUpdateSettings: ((AppSettings) -> AppSettings) -> Unit,
+    onSetParam: (ParamId, Float) -> Unit,
+    onSelectOutputClass: (OutputClass) -> Unit,
+    onApplySignature: () -> Unit,
+    onSetOutputPreset: (AudioOutputType, String) -> Unit,
+    onRescanLibrary: () -> Unit,
+    onRequestResetAll: () -> Unit,
+    onOpenDeveloperWorkbench: () -> Unit,
+    contentPadding: PaddingValues,
+    modifier: Modifier = Modifier
+) {
+    val palette = SaturnTheme.palette
     val allPresets = PresetStore.BUILT_IN_PRESETS + userPresets
+    fun hi(title: String) = highlightedTitle != null && title.contains(highlightedTitle, true)
 
     Column(
-        modifier = Modifier
-            .fillMaxSize()
+        modifier = modifier
             .verticalScroll(rememberScrollState())
             .padding(
                 top = contentPadding.calculateTopPadding() + SaturnSpace.md,
@@ -54,160 +498,323 @@ fun SettingsScreen(
                 start = SaturnSpace.lg,
                 end = SaturnSpace.lg
             ),
-        verticalArrangement = Arrangement.spacedBy(SaturnSpace.lg)
+        verticalArrangement = Arrangement.spacedBy(SaturnSpace.md)
     ) {
-        Text("SETTINGS", style = SaturnType.TitleLarge, color = palette.textPrimary)
-
-        // Appearance
-        GlassPanel(modifier = Modifier.fillMaxWidth()) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("APPEARANCE", style = SaturnType.LabelCaps, color = palette.textTertiary)
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GlassChip(
-                        text = "Navy",
-                        selected = settings.themeMode == ThemeMode.NAVY,
-                        onClick = { onUpdateSettings { it.copy(themeMode = ThemeMode.NAVY) } }
-                    )
-                    GlassChip(
-                        text = "AMOLED Abyss",
-                        selected = settings.themeMode == ThemeMode.AMOLED_ABYSS,
-                        onClick = { onUpdateSettings { it.copy(themeMode = ThemeMode.AMOLED_ABYSS) } }
-                    )
-                    GlassChip(
-                        text = "Silver Mist",
-                        selected = settings.themeMode == ThemeMode.SILVER_MIST,
-                        onClick = { onUpdateSettings { it.copy(themeMode = ThemeMode.SILVER_MIST) } }
-                    )
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (showBack) {
+                GlassIconButton(size = 40.dp, onClick = onBack, contentDescription = "Back to settings") {
+                    Icon(SaturnIcons.Back, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(19.dp))
                 }
-                ToggleSettingRow("Reduce transparency", "Solid panels for battery & clarity", settings.reduceTransparency) { v ->
-                    onUpdateSettings { it.copy(reduceTransparency = v) }
-                }
-                ToggleSettingRow("Reduce motion", "Pause background drift & spring FX", settings.reduceMotion) { v ->
-                    onUpdateSettings { it.copy(reduceMotion = v) }
-                }
+            }
+            Text(
+                text = category.title.uppercase(),
+                style = SaturnType.Title,
+                color = palette.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
+            )
+            if (category != SettingsCategory.ABOUT) {
+                GlassChip(text = "Reset", selected = false, onClick = onResetPage)
             }
         }
 
-        // Playback
         GlassPanel(modifier = Modifier.fillMaxWidth()) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("PLAYBACK", style = SaturnType.LabelCaps, color = palette.textTertiary)
-                Text("ReplayGain", style = SaturnType.BodyMedium, color = palette.textPrimary)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf("Off", "Track", "Album").forEachIndexed { idx, label ->
-                        GlassChip(
-                            text = label,
-                            selected = settings.replayGainMode == idx,
-                            onClick = { onUpdateSettings { it.copy(replayGainMode = idx) } }
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                when (category) {
+                    SettingsCategory.PLAYBACK -> {
+                        SettingSectionHeader("TRANSITIONS")
+                        SettingSwitch("Fade on pause / resume", "Gentle 180 ms ramp prevents clicks", settings.fadeOnPauseResume, { v -> onUpdateSettings { it.copy(fadeOnPauseResume = v) } }, hi("Fade"))
+                        SettingChoice(
+                            title = "Resume threshold",
+                            subtitle = "Save track position if longer than threshold",
+                            options = listOf("Off", "1 min", "5 min", "10 min", "30 min"),
+                            selectedIndex = listOf(0, 1, 5, 10, 30).indexOf(settings.resumeThresholdMinutes).coerceAtLeast(0),
+                            onSelectIndex = { i -> onUpdateSettings { it.copy(resumeThresholdMinutes = listOf(0, 1, 5, 10, 30)[i]) } },
+                            highlighted = hi("Resume")
+                        )
+                        SettingSwitch("Manual crossfade", "Crossfade on next / previous skips", settings.manualCrossfadeEnabled, { v -> onUpdateSettings { it.copy(manualCrossfadeEnabled = v) } }, hi("Manual crossfade"))
+                        SettingSlider("Crossfade time", "Long-press to reset", settings.crossfadeSeconds, 0f..12f, 0f, String.format(Locale.US, "%.1f s", settings.crossfadeSeconds), { s -> onUpdateSettings { it.copy(crossfadeSeconds = s) } }, hi("Crossfade time"))
+                        SettingSwitch("Gapless playback", "Seamless album transitions", settings.gaplessEnabled, { v -> onUpdateSettings { it.copy(gaplessEnabled = v) } }, hi("Gapless"))
+                        SettingSlider("Gap time", "Silence between tracks when gapless is off", settings.gapSeconds, 0f..10f, 0f, String.format(Locale.US, "%.1f s", settings.gapSeconds), { s -> onUpdateSettings { it.copy(gapSeconds = s) } }, hi("Gap time"))
+
+                        SettingSectionHeader("GAIN & OUTPUT")
+                        SettingChoice(
+                            title = "ReplayGain mode",
+                            subtitle = "Normalize loudness across tracks or albums",
+                            options = listOf("Off", "Track", "Album"),
+                            selectedIndex = settings.replayGainMode.coerceIn(0, 2),
+                            onSelectIndex = { i -> onUpdateSettings { it.copy(replayGainMode = i) } },
+                            highlighted = hi("ReplayGain mode")
+                        )
+                        SettingSlider("ReplayGain preamp", "Preamp trim before DSP", settings.replayGainPreampDb, -12f..12f, 0f, String.format(Locale.US, "%+.1f dB", settings.replayGainPreampDb), { v -> onUpdateSettings { it.copy(replayGainPreampDb = v) } }, hi("preamp"))
+                        SettingSwitch("Pitch correction", "Use WSOLA when changing speed", settings.pitchCorrectionEnabled, { v -> onUpdateSettings { it.copy(pitchCorrectionEnabled = v) } }, hi("Pitch"))
+                        SettingSlider("Balance", "Left / Right constant-power", dsp.balance, -100f..100f, 0f, if (dsp.balance == 0f) "Center" else String.format(Locale.US, "%+.0f", dsp.balance), { v -> onSetParam(ParamId.BALANCE, v) }, hi("Balance"))
+                        SettingSwitch("Mono output", "Sum stereo cleanly to both channels", dsp.monoOutput, { v -> onSetParam(ParamId.MONO_OUTPUT, if (v) 1f else 0f) }, hi("Mono"))
+
+                        SettingSectionHeader("CONTROLS")
+                        SettingChoice(
+                            title = "FF / REW interval",
+                            subtitle = "Seek step for buttons & notifications",
+                            options = listOf("5 s", "10 s", "15 s", "30 s", "60 s"),
+                            selectedIndex = listOf(5, 10, 15, 30, 60).indexOf(settings.defaultFfRewSeconds).coerceAtLeast(1),
+                            onSelectIndex = { i -> onUpdateSettings { it.copy(defaultFfRewSeconds = listOf(5, 10, 15, 30, 60)[i]) } },
+                            highlighted = hi("interval")
+                        )
+                        SettingSwitch("Stop after current", "Pause when the current song ends", settings.stopAfterCurrent, { v -> onUpdateSettings { it.copy(stopAfterCurrent = v) } }, hi("Stop after"))
+                        SettingSwitch("Skip silence", "Trim prolonged silence at edges", settings.skipSilenceEnabled, { v -> onUpdateSettings { it.copy(skipSilenceEnabled = v) } }, hi("Skip silence"))
+                        SettingStepper("Default sleep timer", "Minutes used on quick toggle", settings.defaultSleepMinutes, 5..180, 5, "min", { m -> onUpdateSettings { it.copy(defaultSleepMinutes = m) } }, hi("sleep"))
+                        SettingSwitch("Open player on launch", "Jump to Now Playing if a track is active", settings.openPlayerOnLaunch, { v -> onUpdateSettings { it.copy(openPlayerOnLaunch = v) } }, hi("Open player"))
+                    }
+
+                    SettingsCategory.SOUND_OUTPUT -> {
+                        SettingSectionHeader("ENGINE")
+                        SettingSwitch("Master enhancement", "Run Saturn DSP processing chain", dsp.enhancementEnabled, { v -> onSetParam(ParamId.ENHANCEMENT_ENABLED, if (v) 1f else 0f) }, hi("enhancement"))
+                        SettingAction("Signature tuning", "Apply defaults for ${activeOutputClass.label}", "Apply", onApplySignature, accent = true)
+                        SettingChoice(
+                            title = "Output class",
+                            subtitle = "Tuning profile for active listening device",
+                            options = OutputClass.entries.map { it.label },
+                            selectedIndex = activeOutputClass.id.coerceIn(0, OutputClass.entries.lastIndex),
+                            onSelectIndex = { idx -> onSelectOutputClass(OutputClass.fromId(idx)) },
+                            highlighted = hi("Output class")
+                        )
+                        SettingSwitch("Native sample rate", "Match file rate on supported hardware", settings.nativeSampleRateEnabled, { v -> onUpdateSettings { it.copy(nativeSampleRateEnabled = v) } }, hi("Native"))
+                        SettingChoice(
+                            title = "DSD to PCM rate",
+                            subtitle = "Decimation output rate for DSF / DFF",
+                            options = listOf("44.1 kHz", "88.2 kHz", "176.4 kHz", "352.8 kHz"),
+                            selectedIndex = listOf(44100, 88200, 176400, 352800).indexOf(settings.dsdTargetRateHz).coerceAtLeast(1),
+                            onSelectIndex = { i -> onUpdateSettings { it.copy(dsdTargetRateHz = listOf(44100, 88200, 176400, 352800)[i]) } },
+                            highlighted = hi("DSD")
+                        )
+                        SettingSwitch("Bit-perfect mode", "Bypass enhancements when possible", settings.bitPerfectEnabled, { v -> onUpdateSettings { it.copy(bitPerfectEnabled = v) } }, hi("Bit-perfect"))
+                        SettingSlider("Limiter ceiling", "Final lookahead safety ceiling", dsp.limiterCeilingDb, -6f..-0.1f, -0.1f, String.format(Locale.US, "%.1f dB", dsp.limiterCeilingDb), { v -> onSetParam(ParamId.LIMITER_CEILING_DB, v) }, hi("ceiling"))
+                        SettingSlider("Safe start volume", "Initial engine gain to protect ears", settings.safeStartVolume, 0.05f..0.8f, 0.2f, "${(settings.safeStartVolume * 100).toInt()}%", { v -> onUpdateSettings { it.copy(safeStartVolume = v) } }, hi("Safe"))
+
+                        SettingSectionHeader("ROUTE PRESETS")
+                        SettingSwitch("Auto-switch output preset", "Swap preset when headphones/BT connect", settings.autoOutputPreset, { v -> onUpdateSettings { it.copy(autoOutputPreset = v) } }, hi("Auto-switch"))
+                        AudioOutputType.entries.forEach { route ->
+                            val curId = outputPresetMap[route] ?: allPresets.first().id
+                            val curIdx = allPresets.indexOfFirst { it.id == curId }.coerceAtLeast(0)
+                            SettingChoice(
+                                title = route.name.lowercase().replaceFirstChar { it.uppercase() },
+                                subtitle = "Default preset for ${route.name.lowercase()} output",
+                                options = allPresets.map { it.name },
+                                selectedIndex = curIdx,
+                                onSelectIndex = { idx -> onSetOutputPreset(route, allPresets[idx].id) }
+                            )
+                        }
+
+                        SettingSectionHeader("ACTIVE STREAM INFO")
+                        val oi = telemetry.outputInfo
+                        SettingInfo("Sample rate", "${oi.sampleRate} Hz")
+                        SettingInfo("Buffer / burst", "${oi.bufferSizeFrames} / ${oi.framesPerBurst} frames")
+                        SettingInfo("Mode", if (oi.exclusive) "Exclusive MMAP" else "Shared")
+                        SettingInfo("Xruns / CPU", "${oi.xruns} · ${String.format(Locale.US, "%.1f%%", oi.perfLoad * 100f)}")
+                    }
+
+                    SettingsCategory.LIBRARY -> {
+                        SettingSectionHeader("SCANNING")
+                        SettingAction("Rescan device music", "Index newly added or edited tracks", "Scan now", onRescanLibrary, accent = true, highlighted = hi("Rescan"))
+                        SettingSwitch("Hide short files", "Filter out clips shorter than minimum length", settings.hideShortFiles, { v -> onUpdateSettings { it.copy(hideShortFiles = v) } }, hi("short"))
+                        SettingStepper("Minimum track length", "Ignore audio clips below duration", settings.minTrackLengthSec, 0..120, 5, "sec", { s -> onUpdateSettings { it.copy(minTrackLengthSec = s) } }, hi("Minimum"))
+
+                        SettingSectionHeader("ORGANIZATION")
+                        SettingChoice(
+                            title = "Default sort order",
+                            subtitle = "Initial ordering in Library > Tracks",
+                            options = listOf("Title", "Artist", "Album", "Date added", "Duration"),
+                            selectedIndex = settings.librarySortDefault.coerceIn(0, 4),
+                            onSelectIndex = { i -> onUpdateSettings { it.copy(librarySortDefault = i) } },
+                            highlighted = hi("sort")
+                        )
+                        SettingSwitch("Group by album artist", "Keep compilation albums together", settings.groupByAlbumArtist, { v -> onUpdateSettings { it.copy(groupByAlbumArtist = v) } }, hi("album artist"))
+                        SettingInfo("Excluded folders", settings.excludedFolders.ifBlank { "None" })
+                    }
+
+                    SettingsCategory.TAGS_LYRICS -> {
+                        SettingSectionHeader("METADATA")
+                        val sampleBytes = byteArrayOf('S'.code.toByte(), 'a'.code.toByte(), 't'.code.toByte(), 'u'.code.toByte(), 'r'.code.toByte(), 'n'.code.toByte(), ' '.code.toByte(), 0xE9.toByte(), 't'.code.toByte(), 'u'.code.toByte(), 'd'.code.toByte(), 'e'.code.toByte())
+                        SettingChoice(
+                            title = "Tag character set",
+                            subtitle = "Fallback decoding for non-Unicode ID3 tags",
+                            options = PresetStore.TAG_CHARSETS,
+                            selectedIndex = PresetStore.TAG_CHARSETS.indexOf(settings.tagCharset).coerceAtLeast(0),
+                            onSelectIndex = { idx -> onUpdateSettings { it.copy(tagCharset = PresetStore.TAG_CHARSETS[idx]) } },
+                            previewText = { cs ->
+                                runCatching { "Preview: " + String(sampleBytes, Charset.forName(cs)) }.getOrDefault("Preview unavailable")
+                            },
+                            highlighted = hi("charset")
+                        )
+                        SettingSwitch("Album art from tag", "Prefer embedded artwork over thumbnails", settings.artFromTagEnabled, { v -> onUpdateSettings { it.copy(artFromTagEnabled = v) } }, hi("art"))
+
+                        SettingSectionHeader("LYRICS")
+                        SettingChoice(
+                            title = "Lyrics sources",
+                            subtitle = "Lookup priority when loading lyrics",
+                            options = listOf("Embedded + .lrc", ".lrc files only", "Embedded only"),
+                            selectedIndex = settings.lyricSourcesMode.coerceIn(0, 2),
+                            onSelectIndex = { i -> onUpdateSettings { it.copy(lyricSourcesMode = i) } },
+                            highlighted = hi("sources")
+                        )
+                        SettingStepper("Lyric font size", "Text size in Now Playing lyrics view", settings.lyricFontSizeSp, 12..28, 2, "sp", { s -> onUpdateSettings { it.copy(lyricFontSizeSp = s) } }, hi("font size"))
+                        SettingSwitch("Keep screen on for lyrics", "Prevent timeout while reading lyrics", settings.keepScreenOnLyrics, { v -> onUpdateSettings { it.copy(keepScreenOnLyrics = v) } }, hi("screen on"))
+                    }
+
+                    SettingsCategory.HEADSET_BT -> {
+                        SettingSectionHeader("AUTO-CONNECT")
+                        SettingSwitch("Auto-start on headset", "Resume when wired headset is plugged in", settings.autoStartHeadset, { v -> onUpdateSettings { it.copy(autoStartHeadset = v) } }, hi("headset"))
+                        SettingSwitch("Auto-start on Bluetooth", "Resume when BT audio connects", settings.autoStartBluetooth, { v -> onUpdateSettings { it.copy(autoStartBluetooth = v) } }, hi("Auto-start on Bluetooth"))
+                        SettingSwitch("Ignore first BT Play", "Skip spurious play command on connect", settings.ignoreFirstBtPlay, { v -> onUpdateSettings { it.copy(ignoreFirstBtPlay = v) } }, hi("Ignore"))
+                        SettingSwitch("Pause on unplug", "Stop audio when output disconnects", settings.pauseOnUnplug, { v -> onUpdateSettings { it.copy(pauseOnUnplug = v) } }, hi("unplug"))
+                        SettingSwitch("Resume after call", "Continue playback once calls end", settings.resumeAfterCall, { v -> onUpdateSettings { it.copy(resumeAfterCall = v) } }, hi("call"))
+
+                        SettingSectionHeader("BUTTONS & GESTURES")
+                        val btnActions = listOf("Play / Pause", "Next track", "Previous track", "Mute")
+                        SettingChoice("Single press", "Wired/BT inline button action", btnActions, settings.headsetSinglePress.coerceIn(0, 3), { i -> onUpdateSettings { it.copy(headsetSinglePress = i) } }, highlighted = hi("button"))
+                        SettingChoice("Double press", "Two quick presses", btnActions, settings.headsetDoublePress.coerceIn(0, 3), { i -> onUpdateSettings { it.copy(headsetDoublePress = i) } })
+                        SettingChoice("Triple press", "Three quick presses", btnActions, settings.headsetTriplePress.coerceIn(0, 3), { i -> onUpdateSettings { it.copy(headsetTriplePress = i) } })
+                        SettingSwitch("Shake gestures", "Control playback by shaking device", settings.shakeGestureEnabled, { v -> onUpdateSettings { it.copy(shakeGestureEnabled = v) } }, hi("Shake"))
+                        SettingSlider("Shake sensitivity", "Lower value requires stronger shake", settings.shakeSensitivity, 0.1f..1f, 0.5f, "${(settings.shakeSensitivity * 100).toInt()}%", { v -> onUpdateSettings { it.copy(shakeSensitivity = v) } })
+                        SettingChoice("Shake action", "Action triggered by shake", listOf("Play / Pause", "Next track", "Previous track"), settings.shakeAction.coerceIn(0, 2), { i -> onUpdateSettings { it.copy(shakeAction = i) } })
+                    }
+
+                    SettingsCategory.APPEARANCE -> {
+                        SettingSectionHeader("THEME & GLASS")
+                        SettingChoice(
+                            title = "Theme",
+                            subtitle = "Silver + Navy Glass palette variant",
+                            options = listOf("Navy", "AMOLED Abyss", "Silver Mist"),
+                            selectedIndex = settings.themeMode.ordinal,
+                            onSelectIndex = { i -> onUpdateSettings { it.copy(themeMode = ThemeMode.entries[i]) } },
+                            highlighted = hi("Theme")
+                        )
+                        SettingSwitch("Reduce transparency", "Solid panels for battery & clarity", settings.reduceTransparency, { v -> onUpdateSettings { it.copy(reduceTransparency = v) } }, hi("transparency"))
+                        SettingSwitch("Reduce motion", "Pause drifts, sweeps, and springs", settings.reduceMotion, { v -> onUpdateSettings { it.copy(reduceMotion = v) } }, hi("motion"))
+                        SettingSwitch("Splash animation", "Play animated Saturn intro at launch", settings.splashAnimationEnabled, { v -> onUpdateSettings { it.copy(splashAnimationEnabled = v) } }, hi("Splash"))
+
+                        SettingSectionHeader("NOW PLAYING & VISUALS")
+                        SettingChoice(
+                            title = "Now Playing background",
+                            subtitle = "Backdrop rendering style",
+                            options = listOf("Art blur", "Ambient gradient", "Solid navy"),
+                            selectedIndex = settings.nowPlayingBgStyle.coerceIn(0, 2),
+                            onSelectIndex = { i -> onUpdateSettings { it.copy(nowPlayingBgStyle = i) } },
+                            highlighted = hi("background")
+                        )
+                        SettingChoice(
+                            title = "Spectrum style",
+                            subtitle = "Default real-time analyzer mode",
+                            options = listOf("Bars", "Mirrored", "Waveform", "Oscilloscope", "VU"),
+                            selectedIndex = settings.spectrumStyle.coerceIn(0, 4),
+                            onSelectIndex = { i -> onUpdateSettings { it.copy(spectrumStyle = i) } },
+                            highlighted = hi("Spectrum")
+                        )
+                        SettingSwitch("Nav icon bass pulse", "Pulse center Saturn mark on low frequencies", settings.navBassPulseEnabled, { v -> onUpdateSettings { it.copy(navBassPulseEnabled = v) } }, hi("pulse"))
+                        SettingSlider("Font scale", "Adjust relative UI text size", settings.fontScale, 0.85f..1.25f, 1.0f, String.format(Locale.US, "%.0f%%", settings.fontScale * 100f), { v -> onUpdateSettings { it.copy(fontScale = v) } }, hi("Font scale"))
+                        SettingSwitch("Haptics", "Light ticks on toggles and detents", settings.hapticsEnabled, { v -> onUpdateSettings { it.copy(hapticsEnabled = v) } }, hi("Haptics"))
+                        SettingChoice(
+                            title = "Language",
+                            subtitle = "System fallback includes Ethiopic font support",
+                            options = listOf("System", "English", "Amharic (አማርኛ)"),
+                            selectedIndex = listOf("system", "en", "am").indexOf(settings.appLanguage).coerceAtLeast(0),
+                            onSelectIndex = { i -> onUpdateSettings { it.copy(appLanguage = listOf("system", "en", "am")[i]) } },
+                            highlighted = hi("Language")
                         )
                     }
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Crossfade", style = SaturnType.BodyMedium, color = palette.textPrimary)
-                    Text(
-                        String.format(Locale.US, "%.1f s", settings.crossfadeSeconds),
-                        style = SaturnType.NumeralSmall,
-                        color = palette.textSecondary
-                    )
-                }
-                GlassSlider(
-                    value = settings.crossfadeSeconds,
-                    valueRange = 0f..12f,
-                    onValueChange = { s -> onUpdateSettings { it.copy(crossfadeSeconds = s) } },
-                    contentDescription = "Crossfade duration"
-                )
-                ToggleSettingRow("Gapless playback", "Preload next track without silence", settings.gaplessEnabled) { v ->
-                    onUpdateSettings { it.copy(gaplessEnabled = v) }
-                }
-                ToggleSettingRow("Bit-perfect mode", "Bypass enhancements when possible", settings.bitPerfectEnabled) { v ->
-                    onUpdateSettings { it.copy(bitPerfectEnabled = v) }
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Default sleep timer", style = SaturnType.BodyMedium, color = palette.textPrimary)
-                    Text("${settings.defaultSleepMinutes} min", style = SaturnType.NumeralSmall, color = palette.textSecondary)
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    listOf(15, 30, 45, 60).forEach { min ->
-                        GlassChip(
-                            text = "${min}m",
-                            selected = settings.defaultSleepMinutes == min,
-                            onClick = { onUpdateSettings { it.copy(defaultSleepMinutes = min) } }
+
+                    SettingsCategory.STORAGE_TRANSFER -> {
+                        SettingSectionHeader("WI-FI TRANSFER")
+                        SettingStepper("Wi-Fi transfer port", "Local HTTP upload port (default 8800)", settings.wifiTransferPort, 8000..9999, 10, "", { p -> onUpdateSettings { it.copy(wifiTransferPort = p) } }, hi("port"))
+                        SettingStepper("Wi-Fi auto-stop", "Shut down idle transfer server", settings.wifiAutoStopMin, 5..60, 5, "min", { m -> onUpdateSettings { it.copy(wifiAutoStopMin = m) } }, hi("auto-stop"))
+                        SettingInfo("Transfer PIN", settings.wifiTransferPin.ifBlank { "Off" }, "Optional 4-digit access PIN")
+
+                        SettingSectionHeader("BACKUP & CACHE")
+                        SettingSwitch("Playlist auto-backup", "Save snapshots after playlist changes", settings.playlistAutoBackupEnabled, { v -> onUpdateSettings { it.copy(playlistAutoBackupEnabled = v) } }, hi("backup"))
+                        SettingStepper("Backup keep count", "Rolling snapshots stored", settings.playlistBackupKeepCount, 1..20, 1, "", { n -> onUpdateSettings { it.copy(playlistBackupKeepCount = n) } }, hi("keep"))
+                        SettingInfo("Album art cache", "Managed automatically by Coil")
+                    }
+
+                    SettingsCategory.NOTIFICATIONS -> {
+                        SettingSectionHeader("MEDIA CONTROLS")
+                        SettingChoice(
+                            title = "Notification style",
+                            subtitle = "Media3 playback notification layout",
+                            options = listOf("Media3 Compact", "Expanded"),
+                            selectedIndex = settings.notificationStyle.coerceIn(0, 1),
+                            onSelectIndex = { i -> onUpdateSettings { it.copy(notificationStyle = i) } },
+                            highlighted = hi("Notification")
                         )
+                        SettingSwitch("Lock-screen controls", "Display controls on secure lock screen", settings.lockScreenControls, { v -> onUpdateSettings { it.copy(lockScreenControls = v) } }, hi("Lock-screen"))
+
+                        SettingSectionHeader("HOME WIDGET")
+                        SettingChoice(
+                            title = "Widget style",
+                            subtitle = "4x2 launcher widget surface",
+                            options = listOf("Glass Navy", "Abyss Solid", "Minimal"),
+                            selectedIndex = settings.widgetStyle.coerceIn(0, 2),
+                            onSelectIndex = { i -> onUpdateSettings { it.copy(widgetStyle = i) } },
+                            highlighted = hi("Widget style")
+                        )
+                        SettingSlider("Widget opacity", "Adjust widget background opacity", settings.widgetOpacity, 0.4f..1f, 0.92f, "${(settings.widgetOpacity * 100).toInt()}%", { v -> onUpdateSettings { it.copy(widgetOpacity = v) } }, hi("opacity"))
+                    }
+
+                    SettingsCategory.ADVANCED -> {
+                        SettingSectionHeader("DIAGNOSTICS")
+                        SettingSwitch("Developer mode", "Expose raw DSP engine workbench", settings.developerMode, { v -> onUpdateSettings { it.copy(developerMode = v) } }, hi("Developer"))
+                        if (settings.developerMode) {
+                            SettingAction("Developer workbench", "Open tone generator, spectrum, and raw telemetry", "Open", onOpenDeveloperWorkbench, accent = true)
+                        }
+                        SettingChoice(
+                            title = "Audio buffer multiplier",
+                            subtitle = "Multiply native burst frames for stability",
+                            options = listOf("1x (lowest latency)", "2x (balanced)", "4x (safe)", "8x (maximum)"),
+                            selectedIndex = listOf(1, 2, 4, 8).indexOf(settings.bufferMultiplier).coerceAtLeast(1),
+                            onSelectIndex = { i -> onUpdateSettings { it.copy(bufferMultiplier = listOf(1, 2, 4, 8)[i]) } },
+                            highlighted = hi("buffer")
+                        )
+                        SettingSwitch("Debug logging", "Enable verbose engine diagnostics", settings.debugLoggingEnabled, { v -> onUpdateSettings { it.copy(debugLoggingEnabled = v) } }, hi("logging"))
+
+                        SettingSectionHeader("DATA")
+                        SettingAction("Reset all settings", "Restore defaults while keeping your music library", "Reset all", onRequestResetAll, highlighted = hi("Reset all"))
+                    }
+
+                    SettingsCategory.ABOUT -> {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            SaturnMark(size = 156.dp, animated = true, contentDescription = "Saturn")
+                            Text("SATURN", style = SaturnType.TitleLarge, color = palette.textPrimary)
+                            Text(
+                                "Version ${BuildConfig.VERSION_NAME} (build ${BuildConfig.VERSION_CODE})",
+                                style = SaturnType.NumeralSmall,
+                                color = palette.textSecondary
+                            )
+                            Text(
+                                "Personal high-precision float32 stereo audio engine with Saturn Power, Saturn Spatial Suite, Saturn Crystal, 4-slot EQ, Room convolution, and Lookahead Limiter.",
+                                style = SaturnType.Body,
+                                color = palette.textSecondary,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(Modifier.height(6.dp))
+                            Text("OPEN SOURCE LICENCES", style = SaturnType.LabelCaps, color = palette.textTertiary)
+                            Text(
+                                "Google Oboe (Apache 2.0) · AndroidX Media3 (Apache 2.0) · Jetpack Compose · Room · DataStore · Coil · Optional FFmpeg decoder under LGPL v2.1+.",
+                                style = SaturnType.Caption,
+                                color = palette.textTertiary,
+                                textAlign = TextAlign.Center
+                            )
+                        }
                     }
                 }
             }
         }
-
-        // Per-output preset auto-switch
-        GlassPanel(modifier = Modifier.fillMaxWidth()) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("OUTPUT PRESETS", style = SaturnType.LabelCaps, color = palette.textTertiary)
-                ToggleSettingRow("Auto-switch on route change", "Swap preset for speaker / wired / BT", settings.autoOutputPreset) { v ->
-                    onUpdateSettings { it.copy(autoOutputPreset = v) }
-                }
-                AudioOutputType.entries.forEach { route ->
-                    val currentId = outputPresetMap[route] ?: allPresets.first().id
-                    val currentIdx = allPresets.indexOfFirst { it.id == currentId }.coerceAtLeast(0)
-                    val currentName = allPresets[currentIdx].name
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                val next = allPresets[(currentIdx + 1) % allPresets.size]
-                                onSetOutputPreset(route, next.id)
-                            }
-                            .padding(vertical = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(route.name.lowercase().replaceFirstChar { it.uppercase() }, style = SaturnType.Body, color = palette.textPrimary)
-                        GlassChip(text = currentName, selected = false, onClick = {
-                            val next = allPresets[(currentIdx + 1) % allPresets.size]
-                            onSetOutputPreset(route, next.id)
-                        })
-                    }
-                }
-            }
-        }
-
-        // Library & Developer & Licences
-        GlassPanel(modifier = Modifier.fillMaxWidth()) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("LIBRARY & SYSTEM", style = SaturnType.LabelCaps, color = palette.textTertiary)
-                GlassChip(text = "Rescan Device Music", selected = true, onClick = onRescanLibrary)
-                ToggleSettingRow("Developer mode", "Expose raw DSP engine workbench", settings.developerMode) { v ->
-                    onUpdateSettings { it.copy(developerMode = v) }
-                }
-                if (settings.developerMode) {
-                    GlassChip(text = "Open Developer Workbench", selected = false, onClick = onOpenDeveloperWorkbench)
-                }
-                Text(
-                    text = "Saturn Audio Engine · Native C++ float32 stereo DSP.\nUses Google Oboe (Apache 2.0), AndroidX Media3 (Apache 2.0), Room, DataStore, Coil. Optional FFmpeg build governed by LGPL v2.1+.",
-                    style = SaturnType.Caption,
-                    color = palette.textTertiary
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun ToggleSettingRow(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
-) {
-    val palette = SaturnTheme.palette
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
-            Text(title, style = SaturnType.BodyMedium, color = palette.textPrimary)
-            Text(subtitle, style = SaturnType.Caption, color = palette.textTertiary)
-        }
-        GlassSwitch(checked = checked, onCheckedChange = onCheckedChange, contentDescription = title)
     }
 }

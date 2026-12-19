@@ -88,6 +88,7 @@ dependencies {
 
     implementation("androidx.activity:activity-compose:1.9.0")
     implementation("androidx.core:core-ktx:1.13.1")
+    implementation("androidx.core:core-splashscreen:1.0.1")
     implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.8.2")
     implementation("androidx.lifecycle:lifecycle-runtime-compose:2.8.2")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.8.2")
@@ -113,3 +114,23 @@ dependencies {
     // JVM unit tests (no Android runtime required)
     testImplementation("junit:junit:4.13.2")
 }
+
+// Safely pick up optional owner-supplied brand PNGs from the repo root.
+// If any PNG is absent, the fallback vector drawables in src/main/res/drawable/ remain active.
+val generatedBrandResDir = layout.buildDirectory.dir("generated/brandRes")
+val copyBrandAssets = tasks.register<Copy>("copyBrandAssets") {
+    from(rootProject.projectDir) {
+        include(
+            "saturn_planet.png",
+            "ic_launcher_foreground.png",
+            "ic_launcher_monochrome.png"
+        )
+    }
+    into(generatedBrandResDir.map { it.dir("drawable-nodpi") })
+}
+
+android.sourceSets.getByName("main").res.srcDir(generatedBrandResDir)
+tasks.named("preBuild").configure {
+    dependsOn(copyBrandAssets)
+}
+

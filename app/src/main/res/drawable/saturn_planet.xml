@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="280dp"
+    android:height="125dp"
+    android:viewportWidth="280"
+    android:viewportHeight="125">
+    <!-- Back ring arc -->
+    <group
+        android:pivotX="140"
+        android:pivotY="62.5"
+        android:rotation="-20">
+        <path
+            android:pathData="M26,62.5a114,26 0 1,1 228,0"
+            android:fillColor="#00000000"
+            android:strokeColor="#8E99AB"
+            android:strokeAlpha="0.55"
+            android:strokeWidth="6" />
+    </group>
+    <!-- Sphere -->
+    <path android:pathData="M140,20.5a42,42 0 1,0 0,84a42,42 0 1,0 0,-84z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="126"
+                android:centerY="46"
+                android:gradientRadius="62">
+                <item android:color="#F1F4F9" android:offset="0" />
+                <item android:color="#B7C0CE" android:offset="0.50" />
+                <item android:color="#3A4761" android:offset="0.88" />
+                <item android:color="#0F1F44" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Front ring arcs -->
+    <group
+        android:pivotX="140"
+        android:pivotY="62.5"
+        android:rotation="-20">
+        <path
+            android:pathData="M26,62.5a114,26 0 1,0 228,0"
+            android:fillColor="#00000000"
+            android:strokeColor="#DDE3EC"
+            android:strokeWidth="7.5" />
+        <path
+            android:pathData="M42,62.5a98,20 0 1,0 196,0"
+            android:fillColor="#00000000"
+            android:strokeColor="#F1F4F9"
+            android:strokeAlpha="0.65"
+            android:strokeWidth="2.2" />
+    </group>
+</vector>

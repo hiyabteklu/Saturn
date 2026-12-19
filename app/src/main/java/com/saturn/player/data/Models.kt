@@ -86,15 +86,84 @@ data class LyricLine(
 )
 
 data class AppSettings(
+    // Appearance
     val themeMode: ThemeMode = ThemeMode.NAVY,
     val reduceTransparency: Boolean = false,
     val reduceMotion: Boolean = false,
-    val replayGainMode: Int = 0, // 0=Off, 1=Track, 2=Album
+    val splashAnimationEnabled: Boolean = true,
+    val nowPlayingBgStyle: Int = 0,          // 0=Art blur, 1=Ambient, 2=Solid
+    val spectrumStyle: Int = 0,              // 0=Bars, 1=Mirrored, 2=Waveform, 3=Scope, 4=VU
+    val navBassPulseEnabled: Boolean = true,
+    val fontScale: Float = 1.0f,             // 0.85..1.25
+    val hapticsEnabled: Boolean = true,
+    val appLanguage: String = "system",      // system | en | am
+
+    // Playback
+    val fadeOnPauseResume: Boolean = true,
+    val resumeThresholdMinutes: Int = 10,    // 0=off, 1, 5, 10, 30
+    val manualCrossfadeEnabled: Boolean = false,
     val crossfadeSeconds: Float = 0f,
     val gaplessEnabled: Boolean = true,
+    val gapSeconds: Float = 0f,
+    val replayGainMode: Int = 0,             // 0=Off, 1=Track, 2=Album
+    val replayGainPreampDb: Float = 0f,
+    val pitchCorrectionEnabled: Boolean = true,
+    val defaultFfRewSeconds: Int = 10,       // 5, 10, 15, 30, 60
+    val stopAfterCurrent: Boolean = false,
+    val skipSilenceEnabled: Boolean = false,
+    val defaultSleepMinutes: Int = 30,
+    val openPlayerOnLaunch: Boolean = false,
+
+    // Sound & Output
     val bitPerfectEnabled: Boolean = false,
     val autoOutputPreset: Boolean = true,
-    val defaultSleepMinutes: Int = 30,
+    val nativeSampleRateEnabled: Boolean = true,
+    val dsdTargetRateHz: Int = 88200,        // 44100, 88200, 176400, 352800
+    val safeStartVolume: Float = 0.2f,
+
+    // Library
+    val minTrackLengthSec: Int = 10,
+    val hideShortFiles: Boolean = true,
+    val librarySortDefault: Int = 0,         // 0=Title, 1=Artist, 2=Album, 3=Date Added, 4=Duration
+    val groupByAlbumArtist: Boolean = true,
+    val excludedFolders: String = "",
+
+    // Tags & Lyrics
+    val tagCharset: String = "UTF-8",
+    val artFromTagEnabled: Boolean = true,
+    val lyricSourcesMode: Int = 0,           // 0=Embedded + .lrc, 1=.lrc only, 2=Embedded only
+    val lyricFontSizeSp: Int = 16,
+    val keepScreenOnLyrics: Boolean = false,
+
+    // Headset & Bluetooth
+    val autoStartHeadset: Boolean = false,
+    val autoStartBluetooth: Boolean = false,
+    val ignoreFirstBtPlay: Boolean = true,
+    val pauseOnUnplug: Boolean = true,
+    val resumeAfterCall: Boolean = true,
+    val headsetSinglePress: Int = 0,         // 0=Play/Pause
+    val headsetDoublePress: Int = 1,         // 1=Next
+    val headsetTriplePress: Int = 2,         // 2=Previous
+    val shakeGestureEnabled: Boolean = false,
+    val shakeSensitivity: Float = 0.5f,
+    val shakeAction: Int = 1,                // 0=Play/Pause, 1=Next, 2=Previous
+
+    // Storage & Transfer
+    val wifiTransferPort: Int = 8800,
+    val wifiTransferPin: String = "",
+    val wifiAutoStopMin: Int = 10,
+    val playlistAutoBackupEnabled: Boolean = true,
+    val playlistBackupKeepCount: Int = 5,
+
+    // Notifications & Widget
+    val notificationStyle: Int = 0,          // 0=Media3 Compact, 1=Expanded
+    val lockScreenControls: Boolean = true,
+    val widgetStyle: Int = 0,                // 0=Glass Navy, 1=Abyss Solid, 2=Minimal
+    val widgetOpacity: Float = 0.92f,
+
+    // Advanced / Onboarding
+    val bufferMultiplier: Int = 2,           // 1, 2, 4, 8
+    val debugLoggingEnabled: Boolean = false,
     val onboardingDone: Boolean = false,
     val developerMode: Boolean = false
 )
@@ -104,3 +173,4 @@ data class ResumeState(
     val currentIndex: Int = 0,
     val positionMs: Long = 0L
 )
+

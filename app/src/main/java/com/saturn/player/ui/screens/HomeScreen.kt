@@ -54,6 +54,7 @@ fun HomeScreen(
     onOpenPlaylist: (PlaylistSummary) -> Unit,
     onOpenLibrary: () -> Unit,
     onRescan: () -> Unit,
+    onOpenDrawer: () -> Unit = {},
     contentPadding: PaddingValues
 ) {
     val palette = SaturnTheme.palette
@@ -75,11 +76,13 @@ fun HomeScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(
-                        imageVector = SaturnIcons.SaturnDisc,
-                        contentDescription = null,
-                        tint = palette.textPrimary,
-                        modifier = Modifier.size(26.dp)
+                    GlassIconButton(size = 40.dp, onClick = onOpenDrawer, contentDescription = "Open menu") {
+                        Icon(SaturnIcons.Menu, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(19.dp))
+                    }
+                    com.saturn.player.ui.components.SaturnMark(
+                        size = 44.dp,
+                        animated = true,
+                        contentDescription = null
                     )
                     Text(
                         text = "SATURN",
@@ -289,7 +292,7 @@ private fun ArtCaptionCard(
         contentPadding = 6.dp
     ) {
         Column {
-            AlbumArtThumb(artUri = artUri, size = 140.dp, cornerRadius = 16.dp)
+            AlbumArtThumb(artUri = artUri, size = 140.dp, cornerRadius = 16.dp, title = title)
             Column(modifier = Modifier.padding(horizontal = 6.dp, vertical = 8.dp)) {
                 Text(
                     text = title,

@@ -65,6 +65,14 @@ class PresetStore(private val context: Context) {
         private val K_EQ_SLOTS_JSON = stringPreferencesKey("eq_slots_json")
         private val K_ACTIVE_EQ_SLOT = intPreferencesKey("active_eq_slot")
         private val K_OUTPUT_CLASS_OVERRIDE = intPreferencesKey("output_class_override")
+        private val K_EXTENDED_SETTINGS_JSON = stringPreferencesKey("extended_settings_json")
+
+        val TAG_CHARSETS = listOf(
+            "UTF-8", "ISO-8859-1", "Windows-1252", "Windows-1251",
+            "Windows-1250", "ISO-8859-2", "Windows-1256", "ISO-8859-7",
+            "Windows-1254", "Windows-874", "Windows-1258",
+            "Shift_JIS", "EUC-JP", "EUC-KR", "GBK", "Big5"
+        )
 
         val POWER_MODE_NAMES = listOf(
             "Normal", "Wide Normal", "Wide Expanded", "Wide Bass",
@@ -316,16 +324,72 @@ class PresetStore(private val context: Context) {
     val settingsFlow: Flow<AppSettings> = context.saturnDataStore.data.map { p ->
         val theme = runCatching { ThemeMode.valueOf(p[K_THEME] ?: ThemeMode.NAVY.name) }
             .getOrDefault(ThemeMode.NAVY)
+        val ext = runCatching {
+            val raw = p[K_EXTENDED_SETTINGS_JSON].orEmpty()
+            if (raw.isBlank()) JSONObject() else JSONObject(raw)
+        }.getOrElse { JSONObject() }
         AppSettings(
             themeMode = theme,
             reduceTransparency = p[K_REDUCE_TRANSPARENCY] ?: false,
             reduceMotion = p[K_REDUCE_MOTION] ?: false,
-            replayGainMode = p[K_RG_MODE] ?: 0,
+            splashAnimationEnabled = ext.optBoolean("splash", true),
+            nowPlayingBgStyle = ext.optInt("npBg", 0),
+            spectrumStyle = ext.optInt("specStyle", 0),
+            navBassPulseEnabled = ext.optBoolean("navPulse", true),
+            fontScale = ext.optDouble("fontScale", 1.0).toFloat().coerceIn(0.85f, 1.25f),
+            hapticsEnabled = ext.optBoolean("haptics", true),
+            appLanguage = ext.optString("lang", "system"),
+            fadeOnPauseResume = ext.optBoolean("fadePause", true),
+            resumeThresholdMinutes = ext.optInt("resumeMin", 10),
+            manualCrossfadeEnabled = ext.optBoolean("manualXf", false),
             crossfadeSeconds = p[K_CROSSFADE] ?: 0f,
             gaplessEnabled = p[K_GAPLESS] ?: true,
+            gapSeconds = ext.optDouble("gapSec", 0.0).toFloat().coerceIn(0f, 10f),
+            replayGainMode = p[K_RG_MODE] ?: 0,
+            replayGainPreampDb = ext.optDouble("rgPreamp", 0.0).toFloat().coerceIn(-12f, 12f),
+            pitchCorrectionEnabled = ext.optBoolean("pitchCorr", true),
+            defaultFfRewSeconds = ext.optInt("ffRew", 10),
+            stopAfterCurrent = ext.optBoolean("stopAfter", false),
+            skipSilenceEnabled = ext.optBoolean("skipSil", false),
+            defaultSleepMinutes = p[K_DEFAULT_SLEEP_MIN] ?: 30,
+            openPlayerOnLaunch = ext.optBoolean("openPlayer", false),
             bitPerfectEnabled = p[K_BIT_PERFECT] ?: false,
             autoOutputPreset = p[K_AUTO_OUTPUT_PRESET] ?: true,
-            defaultSleepMinutes = p[K_DEFAULT_SLEEP_MIN] ?: 30,
+            nativeSampleRateEnabled = ext.optBoolean("nativeSr", true),
+            dsdTargetRateHz = ext.optInt("dsdRate", 88200),
+            safeStartVolume = ext.optDouble("safeVol", 0.2).toFloat().coerceIn(0.05f, 0.8f),
+            minTrackLengthSec = ext.optInt("minLenSec", 10),
+            hideShortFiles = ext.optBoolean("hideShort", true),
+            librarySortDefault = ext.optInt("libSort", 0),
+            groupByAlbumArtist = ext.optBoolean("grpArtist", true),
+            excludedFolders = ext.optString("exclFolders", ""),
+            tagCharset = ext.optString("tagCharset", "UTF-8"),
+            artFromTagEnabled = ext.optBoolean("artFromTag", true),
+            lyricSourcesMode = ext.optInt("lyricSrc", 0),
+            lyricFontSizeSp = ext.optInt("lyricSp", 16),
+            keepScreenOnLyrics = ext.optBoolean("lyricKeepOn", false),
+            autoStartHeadset = ext.optBoolean("autoHs", false),
+            autoStartBluetooth = ext.optBoolean("autoBt", false),
+            ignoreFirstBtPlay = ext.optBoolean("ignoreBtPlay", true),
+            pauseOnUnplug = ext.optBoolean("pauseUnplug", true),
+            resumeAfterCall = ext.optBoolean("resumeCall", true),
+            headsetSinglePress = ext.optInt("hs1", 0),
+            headsetDoublePress = ext.optInt("hs2", 1),
+            headsetTriplePress = ext.optInt("hs3", 2),
+            shakeGestureEnabled = ext.optBoolean("shakeOn", false),
+            shakeSensitivity = ext.optDouble("shakeSens", 0.5).toFloat().coerceIn(0.1f, 1f),
+            shakeAction = ext.optInt("shakeAct", 1),
+            wifiTransferPort = ext.optInt("wifiPort", 8800),
+            wifiTransferPin = ext.optString("wifiPin", ""),
+            wifiAutoStopMin = ext.optInt("wifiStop", 10),
+            playlistAutoBackupEnabled = ext.optBoolean("autoBk", true),
+            playlistBackupKeepCount = ext.optInt("bkKeep", 5),
+            notificationStyle = ext.optInt("notifStyle", 0),
+            lockScreenControls = ext.optBoolean("lockCtrl", true),
+            widgetStyle = ext.optInt("widgetStyle", 0),
+            widgetOpacity = ext.optDouble("widgetAlpha", 0.92).toFloat().coerceIn(0.4f, 1f),
+            bufferMultiplier = ext.optInt("bufMult", 2),
+            debugLoggingEnabled = ext.optBoolean("dbgLog", false),
             onboardingDone = p[K_ONBOARDING_DONE] ?: false,
             developerMode = p[K_DEV_MODE] ?: false
         )
@@ -362,6 +426,60 @@ class PresetStore(private val context: Context) {
     suspend fun updateSettings(transform: (AppSettings) -> AppSettings) {
         val current = settingsFlow.first()
         val next = transform(current)
+        val ext = JSONObject().apply {
+            put("splash", next.splashAnimationEnabled)
+            put("npBg", next.nowPlayingBgStyle)
+            put("specStyle", next.spectrumStyle)
+            put("navPulse", next.navBassPulseEnabled)
+            put("fontScale", next.fontScale.toDouble())
+            put("haptics", next.hapticsEnabled)
+            put("lang", next.appLanguage)
+            put("fadePause", next.fadeOnPauseResume)
+            put("resumeMin", next.resumeThresholdMinutes)
+            put("manualXf", next.manualCrossfadeEnabled)
+            put("gapSec", next.gapSeconds.toDouble())
+            put("rgPreamp", next.replayGainPreampDb.toDouble())
+            put("pitchCorr", next.pitchCorrectionEnabled)
+            put("ffRew", next.defaultFfRewSeconds)
+            put("stopAfter", next.stopAfterCurrent)
+            put("skipSil", next.skipSilenceEnabled)
+            put("openPlayer", next.openPlayerOnLaunch)
+            put("nativeSr", next.nativeSampleRateEnabled)
+            put("dsdRate", next.dsdTargetRateHz)
+            put("safeVol", next.safeStartVolume.toDouble())
+            put("minLenSec", next.minTrackLengthSec)
+            put("hideShort", next.hideShortFiles)
+            put("libSort", next.librarySortDefault)
+            put("grpArtist", next.groupByAlbumArtist)
+            put("exclFolders", next.excludedFolders)
+            put("tagCharset", next.tagCharset)
+            put("artFromTag", next.artFromTagEnabled)
+            put("lyricSrc", next.lyricSourcesMode)
+            put("lyricSp", next.lyricFontSizeSp)
+            put("lyricKeepOn", next.keepScreenOnLyrics)
+            put("autoHs", next.autoStartHeadset)
+            put("autoBt", next.autoStartBluetooth)
+            put("ignoreBtPlay", next.ignoreFirstBtPlay)
+            put("pauseUnplug", next.pauseOnUnplug)
+            put("resumeCall", next.resumeAfterCall)
+            put("hs1", next.headsetSinglePress)
+            put("hs2", next.headsetDoublePress)
+            put("hs3", next.headsetTriplePress)
+            put("shakeOn", next.shakeGestureEnabled)
+            put("shakeSens", next.shakeSensitivity.toDouble())
+            put("shakeAct", next.shakeAction)
+            put("wifiPort", next.wifiTransferPort)
+            put("wifiPin", next.wifiTransferPin)
+            put("wifiStop", next.wifiAutoStopMin)
+            put("autoBk", next.playlistAutoBackupEnabled)
+            put("bkKeep", next.playlistBackupKeepCount)
+            put("notifStyle", next.notificationStyle)
+            put("lockCtrl", next.lockScreenControls)
+            put("widgetStyle", next.widgetStyle)
+            put("widgetAlpha", next.widgetOpacity.toDouble())
+            put("bufMult", next.bufferMultiplier)
+            put("dbgLog", next.debugLoggingEnabled)
+        }
         context.saturnDataStore.edit { p ->
             p[K_THEME] = next.themeMode.name
             p[K_REDUCE_TRANSPARENCY] = next.reduceTransparency
@@ -374,7 +492,13 @@ class PresetStore(private val context: Context) {
             p[K_DEFAULT_SLEEP_MIN] = next.defaultSleepMinutes.coerceIn(5, 180)
             p[K_ONBOARDING_DONE] = next.onboardingDone
             p[K_DEV_MODE] = next.developerMode
+            p[K_EXTENDED_SETTINGS_JSON] = ext.toString()
         }
+    }
+
+    suspend fun resetAllSettingsKeepLibrary() {
+        val current = settingsFlow.first()
+        updateSettings { AppSettings(onboardingDone = current.onboardingDone) }
     }
 
     suspend fun setActivePresetId(id: String) {

@@ -313,4 +313,155 @@ object SaturnIcons {
             linePath("M5 16.5 H12.5")
         }
     }
+    val Menu: ImageVector by lazy {
+        strokeIcon("Menu") {
+            linePath("M4 7 H20")
+            linePath("M4 12 H16")
+            linePath("M4 17 H20")
+        }
+    }
+    val Share: ImageVector by lazy {
+        strokeIcon("Share") {
+            circle(6f, 12f, 2.2f)
+            circle(18f, 6f, 2.2f)
+            circle(18f, 18f, 2.2f)
+            linePath("M8 11 L16 7")
+            linePath("M8 13 L16 17")
+        }
+    }
+    val Star: ImageVector by lazy {
+        strokeIcon("Star") {
+            linePath("M12 3.5 L14.7 9 L20.8 9.9 L16.4 14.2 L17.4 20.2 L12 17.4 L6.6 20.2 L7.6 14.2 L3.2 9.9 L9.3 9 Z")
+        }
+    }
+    val Scan: ImageVector by lazy {
+        strokeIcon("Scan") {
+            linePath("M4 9 V5 H8")
+            linePath("M16 5 H20 V9")
+            linePath("M20 15 V19 H16")
+            linePath("M8 19 H4 V15")
+            linePath("M6 12 H18")
+        }
+    }
+    val Backup: ImageVector by lazy {
+        strokeIcon("Backup") {
+            linePath("M6 18 H18 Q20 18 20 16 V13")
+            linePath("M4 13 V16 Q4 18 6 18")
+            linePath("M12 4 V14")
+            linePath("M8.5 10.5 L12 14 L15.5 10.5")
+        }
+    }
+    val Wifi: ImageVector by lazy {
+        strokeIcon("Wifi") {
+            linePath("M3.5 9 C8.5 5 15.5 5 20.5 9")
+            linePath("M6.5 12.5 C9.8 10 14.2 10 17.5 12.5")
+            linePath("M9.8 16 C11 15 13 15 14.2 16")
+            circle(12f, 19f, 0.9f, fill = true)
+        }
+    }
+    val Info: ImageVector by lazy {
+        strokeIcon("Info") {
+            circle(12f, 12f, 8.2f)
+            linePath("M12 11 V16.5")
+            circle(12f, 7.8f, 0.8f, fill = true)
+        }
+    }
+    val Power: ImageVector by lazy {
+        strokeIcon("Power") {
+            linePath("M12 3.5 V11.5")
+            linePath("M7.2 6.8 C4.6 8.8 4 12.5 5.8 15.6 C7.6 18.7 11.4 20 14.7 18.7 C18.2 17.3 19.9 13.4 18.6 9.8 C18 8.3 17 7.1 15.8 6.3")
+        }
+    }
+    val Palette: ImageVector by lazy {
+        strokeIcon("Palette") {
+            circle(12f, 12f, 8.2f)
+            circle(9f, 9.5f, 1f, fill = true)
+            circle(14.5f, 8.5f, 1f, fill = true)
+            circle(16f, 13f, 1f, fill = true)
+            circle(10f, 15f, 1f, fill = true)
+        }
+    }
+    val AudioFile: ImageVector by lazy {
+        strokeIcon("AudioFile") {
+            linePath("M6 3.5 H14 L18.5 8 V20.5 H6 Z")
+            linePath("M14 3.5 V8 H18.5")
+            circle(10.5f, 16f, 1.5f)
+            linePath("M12 16 V11.5 L15 10.5")
+        }
+    }
+    val Bell: ImageVector by lazy {
+        strokeIcon("Bell") {
+            linePath("M6 15 V10 C6 6.7 8.7 4 12 4 C15.3 4 18 6.7 18 10 V15 L20 17 H4 Z")
+            linePath("M10 17 C10 18.5 10.9 19.5 12 19.5 C13.1 19.5 14 18.5 14 17")
+        }
+    }
+    val Code: ImageVector by lazy {
+        strokeIcon("Code") {
+            linePath("M8.5 8 L4.5 12 L8.5 16")
+            linePath("M15.5 8 L19.5 12 L15.5 16")
+            linePath("M13.5 6 L10.5 18")
+        }
+    }
+    val Sort: ImageVector by lazy {
+        strokeIcon("Sort") {
+            linePath("M4 7 H20")
+            linePath("M4 12 H15")
+            linePath("M4 17 H10")
+        }
+    }
+    val GridView: ImageVector by lazy {
+        strokeIcon("GridView") {
+            linePath("M4 4 H10 V10 H4 Z")
+            linePath("M14 4 H20 V10 H14 Z")
+            linePath("M4 14 H10 V20 H4 Z")
+            linePath("M14 14 H20 V20 H14 Z")
+        }
+    }
+    val ListView: ImageVector by lazy {
+        strokeIcon("ListView") {
+            linePath("M8 6 H20")
+            linePath("M8 12 H20")
+            linePath("M8 18 H20")
+            circle(4.5f, 6f, 0.8f, fill = true)
+            circle(4.5f, 12f, 0.8f, fill = true)
+            circle(4.5f, 18f, 0.8f, fill = true)
+        }
+    }
+    val Refresh: ImageVector by lazy {
+        strokeIcon("Refresh") {
+            linePath("M19 8 C17.5 5.4 14.9 4 12 4 C7.6 4 4 7.6 4 12")
+            linePath("M19 4 V8 H15")
+            linePath("M5 16 C6.5 18.6 9.1 20 12 20 C16.4 20 20 16.4 20 12")
+            linePath("M5 20 V16 H9")
+        }
+    }
+    val Sparkles: ImageVector by lazy {
+        strokeIcon("Sparkles") {
+            linePath("M12 3.5 L13.6 9.4 L19.5 11 L13.6 12.6 L12 18.5 L10.4 12.6 L4.5 11 L10.4 9.4 Z")
+            linePath("M18.5 4.5 V7.5")
+            linePath("M17 6 H20")
+        }
+    }
+    val Genre: ImageVector by lazy {
+        strokeIcon("Genre") {
+            circle(7.5f, 17f, 2.5f)
+            circle(16.5f, 15f, 2.5f)
+            linePath("M10 17 V6 L19 4 V15")
+            linePath("M10 10 L19 8")
+        }
+    }
+    val Minus: ImageVector by lazy {
+        strokeIcon("Minus") {
+            linePath("M6 12 H18")
+        }
+    }
+    val Expand: ImageVector by lazy {
+        strokeIcon("Expand") {
+            linePath("M4 9 V4 H9")
+            linePath("M20 9 V4 H15")
+            linePath("M4 15 V20 H9")
+            linePath("M20 15 V20 H15")
+        }
+    }
 }
+
