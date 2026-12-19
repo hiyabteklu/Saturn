@@ -35,6 +35,7 @@ import com.saturn.player.data.RepeatMode
 import com.saturn.player.data.ResumeState
 import com.saturn.player.data.SaturnDatabase
 import com.saturn.player.data.Track
+import com.saturn.player.prefs.EngineStateStore
 import com.saturn.player.prefs.PresetStore
 import com.saturn.player.prefs.SoundPreset
 import com.saturn.player.widget.SaturnWidgetProvider
@@ -47,6 +48,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 
@@ -54,6 +56,9 @@ import java.util.Locale
  * Foreground MediaSessionService owning the single NativeEngine instance, QueueManager,
  * MediaStoreScanner, PresetStore, SaturnDatabase, audio focus with ducking, Bluetooth/noisy
  * handling, output-route preset switching, sleep timer fade-out, gapless preloading, and lyrics.
+ *
+ * Sound state (every DSP param, master gain, EQ slots) is restored at start-up from
+ * [EngineStateStore] / [PresetStore] and saved again (debounced) after every change.
  */
 @OptIn(UnstableApi::class)
 class PlaybackService : MediaSessionService() {
@@ -72,6 +77,7 @@ class PlaybackService : MediaSessionService() {
         private set
     lateinit var scanner: MediaStoreScanner
         private set
+    private lateinit var engineState: EngineStateStore
 
     val queue = QueueManager()
 
@@ -80,7 +86,7 @@ class PlaybackService : MediaSessionService() {
     private var hasFocus = false
     private var resumeOnFocusGain = false
     private var ducked = false
-    private var userGain = 0.2f
+    private var userGain = EngineStateStore.HEAVY_GAIN
 
     private var mediaSession: MediaSession? = null
     private lateinit var saturnPlayer: SaturnPlayer
@@ -104,6 +110,11 @@ class PlaybackService : MediaSessionService() {
     private var lastWidgetPushMs = 0L
     private var engineReady = false
     private var consecutiveLoadFailures = 0
+
+    // True once saved sound state has been pushed into the engine; saving is blocked before that
+    // so a half-initialised engine can never overwrite the user's saved tuning.
+    private var stateRestored = false
+    private val saveEngineStateRunnable = Runnable { persistEngineStateNow() }
 
     private val _currentTrack = MutableStateFlow<Track?>(null)
     val currentTrack: StateFlow<Track?> = _currentTrack.asStateFlow()
@@ -156,7 +167,7 @@ class PlaybackService : MediaSessionService() {
     private val _playbackSpeed = MutableStateFlow(1f)
     val playbackSpeed: StateFlow<Float> = _playbackSpeed.asStateFlow()
 
-    private val _outputGain = MutableStateFlow(0.2f)
+    private val _outputGain = MutableStateFlow(EngineStateStore.HEAVY_GAIN)
     val outputGain: StateFlow<Float> = _outputGain.asStateFlow()
 
     private val _convolverIrLoaded = MutableStateFlow(false)
@@ -295,6 +306,7 @@ class PlaybackService : MediaSessionService() {
         super.onCreate()
         database = SaturnDatabase.get(this)
         presetStore = PresetStore(this)
+        engineState = EngineStateStore(this)
         scanner = MediaStoreScanner(this, database)
         audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
 
@@ -359,6 +371,7 @@ class PlaybackService : MediaSessionService() {
 
         observePreferences()
         refreshOutputRoute(applyAutoPreset = false)
+        restoreEngineState()
         restoreResumeState()
         mainHandler.post(monitorRunnable)
     }
@@ -384,10 +397,16 @@ class PlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         mainHandler.removeCallbacks(monitorRunnable)
+        mainHandler.removeCallbacks(saveEngineStateRunnable)
         runCatching { unregisterReceiver(noisyReceiver) }
         runCatching { audioManager.unregisterAudioDeviceCallback(deviceCallback) }
         abandonAudioFocus()
         if (engineReady) {
+            // Final sound-state save outlives serviceScope, which is cancelled below.
+            if (stateRestored) {
+                val snap = engineState.snapshot(userGain)
+                CoroutineScope(Dispatchers.IO).launch { runCatching { engineState.save(snap) } }
+            }
             val posMs = (NativeEngine.transportState().positionSec * 1000.0).toLong()
             persistResumeState(posMs)
             NativeEngine.stop()
@@ -398,6 +417,51 @@ class PlaybackService : MediaSessionService() {
         mediaSession = null
         serviceScope.cancel()
         super.onDestroy()
+    }
+
+    /**
+     * Restores the saved sound (all DSP params, master gain, EQ slots) into the engine.
+     * First run (nothing saved) gets the heavy club profile and a Bass Booster EQ in slot 1,
+     * unless the user already had custom EQ slots.
+     */
+    private fun restoreEngineState() {
+        serviceScope.launch {
+            val saved = runCatching { withContext(Dispatchers.IO) { engineState.load() } }.getOrNull()
+            val firstRun = saved == null
+            val state = saved ?: EngineStateStore.heavyDefaults()
+
+            if (!engineReady) return@launch
+            engineState.apply(state)
+            userGain = state.gain.coerceIn(0f, 1f)
+            _outputGain.value = userGain
+            applyEffectiveGain()
+
+            var slots = presetStore.eqSlotsFlow.first()
+            var active = presetStore.activeEqSlotFlow.first().coerceIn(0, 3)
+            if (firstRun && slots == PresetStore.defaultEqSlots()) {
+                slots = slots.toMutableList().also { it[0] = EngineStateStore.heavyEqSlot0() }
+                active = 0
+            }
+            eqSlotsList = slots.toMutableList()
+            _eqSlots.value = slots
+            _activeEqSlot.value = active
+            pushEqSlotToEngine(eqSlotsList[active])
+            if (firstRun) persistEqSlots()
+
+            stateRestored = true
+            if (firstRun) scheduleEngineStateSave()
+        }
+    }
+
+    private fun scheduleEngineStateSave() {
+        mainHandler.removeCallbacks(saveEngineStateRunnable)
+        mainHandler.postDelayed(saveEngineStateRunnable, 600L)
+    }
+
+    private fun persistEngineStateNow() {
+        if (!engineReady || !stateRestored) return
+        val snap = engineState.snapshot(userGain)
+        serviceScope.launch(Dispatchers.IO) { runCatching { engineState.save(snap) } }
     }
 
     private fun observePreferences() {
@@ -553,6 +617,7 @@ class PlaybackService : MediaSessionService() {
         _isPlaying.value = false
         val posMs = (NativeEngine.transportState().positionSec * 1000.0).toLong()
         persistResumeState(posMs)
+        scheduleEngineStateSave()
         saturnPlayer.notifyStateChanged()
         pushWidgetUpdate(force = true)
     }
@@ -615,6 +680,7 @@ class PlaybackService : MediaSessionService() {
         userGain = gain.coerceIn(0f, 1f)
         _outputGain.value = userGain
         applyEffectiveGain()
+        scheduleEngineStateSave()
     }
 
     fun setABLoop(startSec: Double, endSec: Double) {
@@ -650,6 +716,7 @@ class PlaybackService : MediaSessionService() {
         } else {
             NativeEngine.setParam(param, value)
             if (param == ParamId.PLAYBACK_SPEED) _playbackSpeed.value = value.coerceIn(0.5f, 2f)
+            scheduleEngineStateSave()
         }
     }
 
@@ -678,6 +745,7 @@ class PlaybackService : MediaSessionService() {
         _activeOutputClass.value = outputClass
         NativeEngine.applySignaturePreset(outputClass.id)
         applyEffectiveGain()
+        scheduleEngineStateSave()
     }
 
     fun setOutputClass(outputClass: OutputClass) {
@@ -806,6 +874,7 @@ class PlaybackService : MediaSessionService() {
         _graphicEqBands.value = activeEqBands.toList()
         // Never let a preset override safe user gain or active ducking
         applyEffectiveGain()
+        scheduleEngineStateSave()
         serviceScope.launch { presetStore.setActivePresetId(preset.id) }
     }
 
