@@ -49,7 +49,46 @@ namespace saturn {
     X(ConvolverPreDelayMs,"convolver_predelay_ms",0.0f, 0.0f, 200.0f)\
     X(LimiterEnabled,     "limiter_enabled",     1.0f, 0.0f, 1.0f)  \
     X(LimiterCeilingDb,   "limiter_ceiling_db",  -0.1f, -6.0f, 0.0f)\
-    X(LimiterReleaseMs,   "limiter_release_ms",  120.0f, 50.0f, 300.0f)
+    X(LimiterReleaseMs,   "limiter_release_ms",  120.0f, 50.0f, 300.0f)\
+    X(OutputClass,        "output_class",        1.0f, 0.0f, 6.0f)  \
+    X(AbBypassSignature,  "ab_bypass_signature", 0.0f, 0.0f, 1.0f)  \
+    X(AbLoudnessMatch,    "ab_loudness_match",   1.0f, 0.0f, 1.0f)  \
+    X(PowerEnabled,       "power_enabled",       0.0f, 0.0f, 1.0f)  \
+    X(PowerMode,          "power_mode",          1.0f, 0.0f, 8.0f)  \
+    X(PowerAmount,        "power_amount",        65.0f, 0.0f, 100.0f)\
+    X(PowerContour,       "power_contour",       50.0f, 0.0f, 100.0f)\
+    X(PowerDynamics,      "power_dynamics",      45.0f, 0.0f, 100.0f)\
+    X(PowerWarmth,        "power_warmth",        30.0f, 0.0f, 100.0f)\
+    X(PowerWidth,         "power_width",         70.0f, 0.0f, 100.0f)\
+    X(PowerPresenceDb,    "power_presence_db",   1.2f, -6.0f, 6.0f) \
+    X(PowerBassDb,        "power_bass_db",       1.0f, -6.0f, 6.0f) \
+    X(SpatialSuiteEnabled,"spatial_suite_enabled",0.0f, 0.0f, 1.0f) \
+    X(SurroundVariant,    "surround_variant",    1.0f, 0.0f, 2.0f)  \
+    X(SurroundDistance,   "surround_distance",   50.0f, 0.0f, 100.0f)\
+    X(SurroundRoom,       "surround_room",       50.0f, 0.0f, 100.0f)\
+    X(ZBass,              "z_bass",              50.0f, 0.0f, 100.0f)\
+    X(ZBassCutoffHz,      "z_bass_cutoff_hz",    95.0f, 40.0f, 150.0f)\
+    X(ZBassHarmBal,       "z_bass_harm_bal",     70.0f, 0.0f, 100.0f)\
+    X(ZTreble,            "z_treble",            45.0f, 0.0f, 100.0f)\
+    X(ZTrebleGuard,       "z_treble_guard",      55.0f, 0.0f, 100.0f)\
+    X(ZSurround,          "z_surround",          60.0f, 0.0f, 100.0f)\
+    X(ZBoost,             "z_boost",             20.0f, 0.0f, 100.0f)\
+    X(CrystalEnabled,     "crystal_enabled",     0.0f, 0.0f, 1.0f)  \
+    X(CrystalMode,        "crystal_mode",        0.0f, 0.0f, 3.0f)  \
+    X(CrystalAmount,      "crystal_amount",      42.0f, 0.0f, 100.0f)\
+    X(CrystalAttack,      "crystal_attack",      55.0f, 0.0f, 100.0f)\
+    X(CrystalSustain,     "crystal_sustain",     58.0f, 0.0f, 100.0f)\
+    X(CrystalAir,         "crystal_air",         52.0f, 0.0f, 100.0f)\
+    X(CrystalExtension,   "crystal_extension",   0.0f, 0.0f, 100.0f)\
+    X(CrystalDeharsh,     "crystal_deharsh",     45.0f, 0.0f, 100.0f)\
+    X(ReverbEnabled,      "reverb_enabled",      0.0f, 0.0f, 1.0f)  \
+    X(ReverbMode,         "reverb_mode",         0.0f, 0.0f, 5.0f)  \
+    X(ReverbLevel,        "reverb_level",        25.0f, 0.0f, 100.0f)\
+    X(ReverbDepth,        "reverb_depth",        50.0f, 0.0f, 100.0f)\
+    X(AgcEnabled,         "agc_enabled",         0.0f, 0.0f, 1.0f)  \
+    X(AgcDepth,           "agc_depth",           60.0f, 0.0f, 100.0f)\
+    X(Balance,            "balance",             0.0f, -100.0f, 100.0f)\
+    X(MonoOutput,         "mono_output",         0.0f, 0.0f, 1.0f)
 
 enum class ParamId : int {
 #define SATURN_ENUM(name, key, def, minv, maxv) name,

@@ -12,6 +12,8 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.saturn.player.data.AppSettings
 import com.saturn.player.data.AudioOutputType
+import com.saturn.player.data.EqSlotState
+import com.saturn.player.data.OutputClass
 import com.saturn.player.data.ResumeState
 import com.saturn.player.data.ThemeMode
 import kotlinx.coroutines.flow.Flow
@@ -19,6 +21,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlin.math.log10
 
 private val Context.saturnDataStore: DataStore<Preferences> by preferencesDataStore(name = "saturn_prefs")
 
@@ -59,6 +62,117 @@ class PresetStore(private val context: Context) {
         private val K_RESUME_URIS = stringPreferencesKey("resume_queue_uris")
         private val K_RESUME_INDEX = intPreferencesKey("resume_index")
         private val K_RESUME_POS_MS = longPreferencesKey("resume_pos_ms")
+        private val K_EQ_SLOTS_JSON = stringPreferencesKey("eq_slots_json")
+        private val K_ACTIVE_EQ_SLOT = intPreferencesKey("active_eq_slot")
+        private val K_OUTPUT_CLASS_OVERRIDE = intPreferencesKey("output_class_override")
+
+        val POWER_MODE_NAMES = listOf(
+            "Normal", "Wide Normal", "Wide Expanded", "Wide Bass",
+            "Vocal", "Punch", "Smooth", "Night", "Loud"
+        )
+        val SURROUND_VARIANT_NAMES = listOf("Narrow", "Normal", "Wide")
+        val CRYSTAL_MODE_NAMES = listOf("Crystal", "Crystal+", "Soft", "Vocal")
+        val REVERB_MODE_NAMES = listOf("Room", "Hall", "Stage", "Stadium", "Plate", "Cathedral")
+        val SPATIAL_PRESET_NAMES = listOf("Rock", "Pop", "Vocal", "Dance", "Classical", "Cinema", "Night")
+        val EQ_LAYOUT_COUNTS = listOf(5, 10, 15, 20, 31)
+
+        val EQ_5_FREQS = floatArrayOf(60f, 240f, 1000f, 3400f, 10000f)
+        val EQ_10_FREQS = floatArrayOf(60f, 100f, 240f, 500f, 1000f, 1800f, 3400f, 5700f, 9000f, 13000f)
+        val EQ_15_FREQS = floatArrayOf(
+            40f, 63f, 100f, 160f, 250f, 400f, 630f, 1000f,
+            1600f, 2500f, 4000f, 6300f, 10000f, 13000f, 16000f
+        )
+        val EQ_20_FREQS = floatArrayOf(
+            31f, 44f, 63f, 88f, 125f, 175f, 250f, 350f, 500f, 700f,
+            1000f, 1400f, 2000f, 2800f, 4000f, 5600f, 8000f, 11000f, 14000f, 18000f
+        )
+        val EQ_31_FREQS = floatArrayOf(
+            20f, 25f, 31.5f, 40f, 50f, 63f, 80f, 100f, 125f, 160f,
+            200f, 250f, 315f, 400f, 500f, 630f, 800f, 1000f, 1250f, 1600f,
+            2000f, 2500f, 3150f, 4000f, 5000f, 6300f, 8000f, 10000f, 12500f, 16000f, 20000f
+        )
+
+        fun freqsForCount(count: Int): FloatArray = when (count) {
+            5 -> EQ_5_FREQS
+            15 -> EQ_15_FREQS
+            20 -> EQ_20_FREQS
+            31 -> EQ_31_FREQS
+            else -> EQ_10_FREQS
+        }
+
+        fun formatFreqLabel(hz: Float): String = when {
+            hz >= 1000f -> {
+                val k = hz / 1000f
+                if (kotlin.math.abs(k - k.toInt()) < 0.05f) "${k.toInt()}k" else String.format(java.util.Locale.US, "%.1fk", k)
+            }
+            hz == 31.5f -> "31"
+            else -> hz.toInt().toString()
+        }
+
+        fun resampleEqCurve(sourceFreqs: FloatArray, sourceGains: List<Float>, targetFreqs: FloatArray): List<Float> {
+            if (sourceFreqs.isEmpty() || sourceGains.isEmpty()) return List(targetFreqs.size) { 0f }
+            val srcLog = sourceFreqs.map { log10(it.coerceIn(15f, 22000f)) }
+            return targetFreqs.map { tf ->
+                val lf = log10(tf.coerceIn(15f, 22000f))
+                when {
+                    lf <= srcLog.first() -> sourceGains.first()
+                    lf >= srcLog.last() -> sourceGains.last()
+                    else -> {
+                        var v = 0f
+                        for (b in 0 until srcLog.lastIndex) {
+                            if (lf >= srcLog[b] && lf <= srcLog[b + 1]) {
+                                val t = (lf - srcLog[b]) / (srcLog[b + 1] - srcLog[b]).coerceAtLeast(1e-5f)
+                                val s = t * t * (3f - 2f * t)
+                                val g0 = sourceGains.getOrElse(b) { 0f }
+                                val g1 = sourceGains.getOrElse(b + 1) { 0f }
+                                v = g0 + (g1 - g0) * s
+                                break
+                            }
+                        }
+                        v
+                    }
+                }
+            }
+        }
+
+        // All 28 authored EQ presets from SignatureTables.cpp / docs/EFFECT_MODES.md §1
+        val EQ_PRESETS_10: List<Pair<String, List<Float>>> = listOf(
+            "Flat"             to listOf( 0.0f,  0.0f,  0.0f,  0.0f,  0.0f,  0.0f,  0.0f,  0.0f,  0.0f,  0.0f),
+            "Classic"          to listOf( 1.5f,  1.2f,  0.6f,  0.0f,  0.0f,  0.8f,  1.2f,  0.8f,  0.4f,  0.2f),
+            "Pop"              to listOf( 2.0f,  1.8f,  0.5f, -0.8f, -1.0f,  0.0f,  1.2f,  2.0f,  2.5f,  2.2f),
+            "Pop 2"            to listOf( 3.5f,  3.0f,  1.0f, -1.5f, -1.8f,  0.2f,  2.2f,  3.4f,  4.0f,  3.8f),
+            "Rock"             to listOf( 4.0f,  3.4f,  1.2f, -1.2f, -2.0f, -0.5f,  1.8f,  3.2f,  4.0f,  3.6f),
+            "Rock 2"           to listOf( 6.0f,  5.0f,  1.8f, -2.0f, -3.2f, -0.8f,  2.8f,  4.8f,  5.8f,  5.2f),
+            "Jazz"             to listOf( 2.2f,  1.8f,  0.8f,  0.0f,  0.5f,  1.5f,  1.8f,  1.2f,  1.8f,  2.2f),
+            "Jazz 2"           to listOf( 3.6f,  3.0f,  1.4f, -0.2f,  0.8f,  2.5f,  2.8f,  2.0f,  3.0f,  3.5f),
+            "Dance"            to listOf( 5.5f,  5.0f,  2.2f, -1.2f, -1.8f, -0.8f,  1.2f,  2.8f,  4.0f,  4.2f),
+            "Dance 2"          to listOf( 7.5f,  6.8f,  3.0f, -2.0f, -3.0f, -1.0f,  2.0f,  4.2f,  5.5f,  5.8f),
+            "Vocal"            to listOf(-1.5f, -1.2f, -0.6f,  0.8f,  2.4f,  3.2f,  3.0f,  1.5f, -0.4f, -1.0f),
+            "Vocal 2"          to listOf(-2.8f, -2.2f, -1.0f,  1.2f,  4.0f,  5.2f,  4.8f,  2.2f, -0.8f, -1.6f),
+            "Bass Booster"     to listOf( 5.5f,  4.2f,  1.8f,  0.0f,  0.0f,  0.0f,  0.0f,  0.0f,  0.0f,  0.0f),
+            "Bass Booster 2"   to listOf( 8.5f,  6.8f,  3.0f,  0.4f,  0.0f,  0.0f,  0.0f,  0.0f,  0.0f,  0.0f),
+            "Bass Reducer"     to listOf(-4.8f, -3.6f, -1.5f,  0.0f,  0.0f,  0.0f,  0.0f,  0.0f,  0.0f,  0.0f),
+            "Bass Reducer 2"   to listOf(-8.5f, -6.5f, -3.0f, -0.5f,  0.0f,  0.0f,  0.0f,  0.0f,  0.0f,  0.0f),
+            "Treble Booster"   to listOf( 0.0f,  0.0f,  0.0f,  0.0f,  0.0f,  0.8f,  2.0f,  3.2f,  4.4f,  5.0f),
+            "Treble Booster 2" to listOf( 0.0f,  0.0f,  0.0f,  0.0f,  0.0f,  1.2f,  3.5f,  5.8f,  7.2f,  8.0f),
+            "Treble Reducer"   to listOf( 0.0f,  0.0f,  0.0f,  0.0f,  0.0f, -0.8f, -2.0f, -3.4f, -4.5f, -5.0f),
+            "Treble Reducer 2" to listOf( 0.0f,  0.0f,  0.0f,  0.0f,  0.0f, -1.5f, -3.8f, -6.0f, -7.2f, -8.0f),
+            "Vocal Booster"    to listOf(-0.8f, -0.5f,  0.0f,  1.0f,  2.8f,  3.2f,  2.6f,  0.8f,  0.0f,  0.0f),
+            "Vocal Booster 2"  to listOf(-1.5f, -1.0f,  0.0f,  1.8f,  4.6f,  5.2f,  4.2f,  1.4f,  0.0f,  0.0f),
+            "Vocal Reducer"    to listOf( 0.4f,  0.2f,  0.0f, -1.0f, -3.0f, -3.4f, -2.8f, -0.8f,  0.2f,  0.4f),
+            "Vocal Reducer 2"  to listOf( 0.8f,  0.4f,  0.0f, -2.0f, -6.0f, -6.4f, -5.2f, -1.5f,  0.4f,  0.8f),
+            "Headphones"       to listOf( 3.0f,  2.2f,  0.8f,  0.0f,  0.0f,  0.6f,  1.4f,  2.2f,  3.0f,  3.2f),
+            "Headphones 2"     to listOf( 4.5f,  3.0f,  0.4f, -0.6f,  0.2f,  1.0f,  2.2f,  2.8f,  3.6f,  4.0f),
+            "Speakers"         to listOf(-3.5f, -1.0f,  0.8f,  1.2f,  1.8f,  2.4f,  2.2f,  1.6f,  1.0f,  0.6f),
+            "Techno"           to listOf( 6.2f,  5.4f,  2.4f, -1.6f, -2.4f, -0.6f,  1.6f,  3.6f,  4.8f,  4.4f)
+        )
+
+        fun defaultEqSlots(): List<EqSlotState> = listOf(
+            EqSlotState(bandCount = 10, x2Range = false, presetIndex = 0, gainsDb = List(10) { 0f }),
+            EqSlotState(bandCount = 10, x2Range = false, presetIndex = 4, gainsDb = EQ_PRESETS_10[4].second),
+            EqSlotState(bandCount = 10, x2Range = false, presetIndex = 12, gainsDb = EQ_PRESETS_10[12].second),
+            EqSlotState(bandCount = 20, x2Range = false, presetIndex = 24, gainsDb = resampleEqCurve(EQ_10_FREQS, EQ_PRESETS_10[24].second, EQ_20_FREQS))
+        )
 
         val BUILT_IN_PRESETS: List<SoundPreset> = listOf(
             SoundPreset(
@@ -233,6 +347,18 @@ class PresetStore(private val context: Context) {
         )
     }
 
+    val eqSlotsFlow: Flow<List<EqSlotState>> = context.saturnDataStore.data.map { p ->
+        decodeEqSlots(p[K_EQ_SLOTS_JSON])
+    }
+
+    val activeEqSlotFlow: Flow<Int> = context.saturnDataStore.data.map { p ->
+        (p[K_ACTIVE_EQ_SLOT] ?: 0).coerceIn(0, 3)
+    }
+
+    val outputClassOverrideFlow: Flow<Int> = context.saturnDataStore.data.map { p ->
+        p[K_OUTPUT_CLASS_OVERRIDE] ?: -1 // -1 = auto
+    }
+
     suspend fun updateSettings(transform: (AppSettings) -> AppSettings) {
         val current = settingsFlow.first()
         val next = transform(current)
@@ -326,6 +452,51 @@ class PresetStore(private val context: Context) {
             currentIndex = p[K_RESUME_INDEX] ?: 0,
             positionMs = p[K_RESUME_POS_MS] ?: 0L
         )
+    }
+
+    suspend fun saveEqSlots(activeSlot: Int, slots: List<EqSlotState>) {
+        context.saturnDataStore.edit { p ->
+            p[K_ACTIVE_EQ_SLOT] = activeSlot.coerceIn(0, 3)
+            val arr = JSONArray()
+            slots.take(4).forEach { s ->
+                val obj = JSONObject()
+                obj.put("bandCount", s.bandCount)
+                obj.put("x2", s.x2Range)
+                obj.put("preset", s.presetIndex)
+                val gArr = JSONArray()
+                s.gainsDb.forEach { gArr.put(it.toDouble()) }
+                obj.put("gains", gArr)
+                arr.put(obj)
+            }
+            p[K_EQ_SLOTS_JSON] = arr.toString()
+        }
+    }
+
+    suspend fun setOutputClassOverride(outputClass: OutputClass?) {
+        context.saturnDataStore.edit { p ->
+            p[K_OUTPUT_CLASS_OVERRIDE] = outputClass?.id ?: -1
+        }
+    }
+
+    private fun decodeEqSlots(raw: String?): List<EqSlotState> {
+        if (raw.isNullOrBlank()) return defaultEqSlots()
+        return runCatching {
+            val arr = JSONArray(raw)
+            val out = mutableListOf<EqSlotState>()
+            for (i in 0 until minOf(4, arr.length())) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val bc = obj.optInt("bandCount", 10).let { if (it in EQ_LAYOUT_COUNTS) it else 10 }
+                val x2 = obj.optBoolean("x2", false)
+                val pr = obj.optInt("preset", 0)
+                val gList = mutableListOf<Float>()
+                obj.optJSONArray("gains")?.let { ga ->
+                    for (j in 0 until minOf(bc, ga.length())) gList.add(ga.optDouble(j, 0.0).toFloat())
+                }
+                while (gList.size < bc) gList.add(0f)
+                out.add(EqSlotState(bandCount = bc, x2Range = x2, presetIndex = pr, gainsDb = gList))
+            }
+            if (out.size == 4) out else defaultEqSlots()
+        }.getOrElse { defaultEqSlots() }
     }
 
     private fun extractParamsFromEngineJson(json: String): Map<String, Float> {

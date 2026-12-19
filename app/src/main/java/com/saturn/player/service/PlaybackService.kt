@@ -26,9 +26,11 @@ import com.saturn.player.NativeEngine.ParamId
 import com.saturn.player.R
 import com.saturn.player.data.AppSettings
 import com.saturn.player.data.AudioOutputType
+import com.saturn.player.data.EqSlotState
 import com.saturn.player.data.LrcParser
 import com.saturn.player.data.LyricLine
 import com.saturn.player.data.MediaStoreScanner
+import com.saturn.player.data.OutputClass
 import com.saturn.player.data.RepeatMode
 import com.saturn.player.data.ResumeState
 import com.saturn.player.data.SaturnDatabase
@@ -122,6 +124,18 @@ class PlaybackService : MediaSessionService() {
 
     private val _activeOutput = MutableStateFlow(AudioOutputType.SPEAKER)
     val activeOutput: StateFlow<AudioOutputType> = _activeOutput.asStateFlow()
+
+    private val _activeOutputClass = MutableStateFlow(OutputClass.PHONE_SPEAKER)
+    val activeOutputClass: StateFlow<OutputClass> = _activeOutputClass.asStateFlow()
+
+    private var outputClassOverride: Int = -1
+    private var eqSlotsList: MutableList<EqSlotState> = PresetStore.defaultEqSlots().toMutableList()
+
+    private val _eqSlots = MutableStateFlow(PresetStore.defaultEqSlots())
+    val eqSlots: StateFlow<List<EqSlotState>> = _eqSlots.asStateFlow()
+
+    private val _activeEqSlot = MutableStateFlow(0)
+    val activeEqSlot: StateFlow<Int> = _activeEqSlot.asStateFlow()
 
     private val _lyrics = MutableStateFlow<List<LyricLine>>(emptyList())
     val lyrics: StateFlow<List<LyricLine>> = _lyrics.asStateFlow()
@@ -401,6 +415,27 @@ class PlaybackService : MediaSessionService() {
         serviceScope.launch {
             presetStore.userPresetsFlow.collect { list -> userPresets = list }
         }
+        serviceScope.launch {
+            presetStore.eqSlotsFlow.collect { slots ->
+                eqSlotsList = slots.toMutableList()
+                _eqSlots.value = slots
+            }
+        }
+        serviceScope.launch {
+            presetStore.activeEqSlotFlow.collect { idx ->
+                _activeEqSlot.value = idx.coerceIn(0, 3)
+            }
+        }
+        serviceScope.launch {
+            presetStore.outputClassOverrideFlow.collect { ov ->
+                outputClassOverride = ov
+                if (ov >= 0) {
+                    val cls = OutputClass.fromId(ov)
+                    _activeOutputClass.value = cls
+                    if (engineReady) NativeEngine.setParam(ParamId.OUTPUT_CLASS, cls.id.toFloat())
+                }
+            }
+        }
     }
 
     private fun restoreResumeState() {
@@ -625,6 +660,116 @@ class PlaybackService : MediaSessionService() {
         activeEqBands = FloatArray(10) { 0f }
         _graphicEqBands.value = activeEqBands.toList()
         if (engineReady) NativeEngine.resetEqFlat()
+        updateCurrentEqSlot { it.copy(presetIndex = 0, gainsDb = List(it.bandCount) { 0f }) }
+    }
+
+    fun applySignaturePreset(outputClass: OutputClass = _activeOutputClass.value) {
+        if (!engineReady) return
+        _activeOutputClass.value = outputClass
+        NativeEngine.applySignaturePreset(outputClass.id)
+        applyEffectiveGain()
+    }
+
+    fun setOutputClass(outputClass: OutputClass) {
+        _activeOutputClass.value = outputClass
+        outputClassOverride = outputClass.id
+        if (engineReady) NativeEngine.setParam(ParamId.OUTPUT_CLASS, outputClass.id.toFloat())
+        serviceScope.launch { presetStore.setOutputClassOverride(outputClass) }
+    }
+
+    fun toggleAbBypass() {
+        if (!engineReady) return
+        val cur = NativeEngine.getParam(ParamId.AB_BYPASS_SIGNATURE) >= 0.5f
+        NativeEngine.setParam(ParamId.AB_BYPASS_SIGNATURE, if (cur) 0f else 1f)
+    }
+
+    fun selectEqSlot(slotIndex: Int) {
+        val idx = slotIndex.coerceIn(0, 3)
+        _activeEqSlot.value = idx
+        pushEqSlotToEngine(eqSlotsList[idx])
+        persistEqSlots()
+    }
+
+    fun setEqSlotLayout(bandCount: Int) {
+        val count = if (bandCount in PresetStore.EQ_LAYOUT_COUNTS) bandCount else 10
+        updateCurrentEqSlot { cur ->
+            val srcFreqs = PresetStore.freqsForCount(cur.bandCount)
+            val dstFreqs = PresetStore.freqsForCount(count)
+            val resampled = PresetStore.resampleEqCurve(srcFreqs, cur.gainsDb, dstFreqs)
+            cur.copy(bandCount = count, gainsDb = resampled)
+        }
+    }
+
+    fun setEqSlotX2(enabled: Boolean) {
+        if (engineReady) {
+            NativeEngine.setParam(ParamId.EQ_MAX_GAIN_DB, if (enabled) 20f else 15f)
+        }
+        updateCurrentEqSlot { cur ->
+            val maxAbs = if (enabled) 20f else 10f
+            cur.copy(x2Range = enabled, gainsDb = cur.gainsDb.map { it.coerceIn(-maxAbs, maxAbs) })
+        }
+    }
+
+    fun applyAuthoredEqPreset(presetIndex: Int) {
+        val idx = presetIndex.coerceIn(0, PresetStore.EQ_PRESETS_10.lastIndex)
+        val gains10 = PresetStore.EQ_PRESETS_10[idx].second
+        updateCurrentEqSlot { cur ->
+            val dstFreqs = PresetStore.freqsForCount(cur.bandCount)
+            val resampled = PresetStore.resampleEqCurve(PresetStore.EQ_10_FREQS, gains10, dstFreqs)
+            val maxAbs = if (cur.x2Range) 20f else 10f
+            cur.copy(presetIndex = idx, gainsDb = resampled.map { it.coerceIn(-maxAbs, maxAbs) })
+        }
+    }
+
+    fun setEqSlotBand(bandIndex: Int, gainDb: Float) {
+        updateCurrentEqSlot { cur ->
+            if (bandIndex !in 0 until cur.bandCount) return@updateCurrentEqSlot cur
+            val maxAbs = if (cur.x2Range) 20f else 10f
+            val updated = cur.gainsDb.toMutableList()
+            while (updated.size < cur.bandCount) updated.add(0f)
+            updated[bandIndex] = gainDb.coerceIn(-maxAbs, maxAbs)
+            cur.copy(presetIndex = -1, gainsDb = updated)
+        }
+    }
+
+    private fun updateCurrentEqSlot(transform: (EqSlotState) -> EqSlotState) {
+        val idx = _activeEqSlot.value.coerceIn(0, 3)
+        val updated = transform(eqSlotsList[idx])
+        eqSlotsList[idx] = updated
+        _eqSlots.value = eqSlotsList.toList()
+        pushEqSlotToEngine(updated)
+        persistEqSlots()
+    }
+
+    private fun pushEqSlotToEngine(slot: EqSlotState) {
+        if (!engineReady) return
+        NativeEngine.setParam(ParamId.EQ_MAX_GAIN_DB, if (slot.x2Range) 20f else 15f)
+        val dstFreqs = PresetStore.freqsForCount(slot.bandCount)
+        val gains20 = if (slot.bandCount == 20) {
+            slot.gainsDb
+        } else {
+            PresetStore.resampleEqCurve(dstFreqs, slot.gainsDb, PresetStore.EQ_20_FREQS)
+        }
+        NativeEngine.resetEqFlat()
+        for (i in 0 until 20) {
+            val type = when (i) {
+                0 -> NativeEngine.BIQUAD_LOW_SHELF
+                19 -> NativeEngine.BIQUAD_HIGH_SHELF
+                else -> NativeEngine.BIQUAD_PEAKING
+            }
+            val q = if (type == NativeEngine.BIQUAD_PEAKING) 1.8f else 0.707f
+            NativeEngine.setEqBand(i, type, PresetStore.EQ_20_FREQS[i], gains20.getOrElse(i) { 0f }, q, true)
+        }
+        // Keep legacy 10-band mirror updated for presets/widgets
+        val g10 = PresetStore.resampleEqCurve(dstFreqs, slot.gainsDb, PresetStore.EQ_10_FREQS)
+        for (i in 0 until 10) activeEqBands[i] = g10.getOrElse(i) { 0f }
+        _graphicEqBands.value = activeEqBands.toList()
+    }
+
+    private fun persistEqSlots() {
+        val slot = _activeEqSlot.value
+        val copy = eqSlotsList.toList()
+        serviceScope.launch { presetStore.saveEqSlots(slot, copy) }
     }
 
     fun applyPreset(preset: SoundPreset) {
@@ -835,8 +980,29 @@ class PlaybackService : MediaSessionService() {
             } -> AudioOutputType.WIRED
             else -> AudioOutputType.SPEAKER
         }
+        val detectedClass = if (outputClassOverride >= 0) {
+            OutputClass.fromId(outputClassOverride)
+        } else {
+            when {
+                outputs.any { it.type == AudioDeviceInfo.TYPE_USB_HEADSET || it.type == AudioDeviceInfo.TYPE_USB_DEVICE } ->
+                    OutputClass.USB_DAC
+                outputs.any { it.type == AudioDeviceInfo.TYPE_BLE_SPEAKER } ->
+                    OutputClass.BLUETOOTH_SPEAKER
+                outputs.any { it.type == AudioDeviceInfo.TYPE_BLE_HEADSET } ->
+                    OutputClass.WIRELESS_EARBUDS
+                outputs.any { it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP } ->
+                    OutputClass.BLUETOOTH_HEADPHONES
+                outputs.any { it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES } ->
+                    OutputClass.WIRED_OVER_EAR
+                outputs.any { it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET } ->
+                    OutputClass.WIRED_IN_EAR
+                else -> OutputClass.PHONE_SPEAKER
+            }
+        }
         val changed = detected != _activeOutput.value
         _activeOutput.value = detected
+        _activeOutputClass.value = detectedClass
+        if (engineReady) NativeEngine.setParam(ParamId.OUTPUT_CLASS, detectedClass.id.toFloat())
         if (applyAutoPreset && changed && currentSettings.autoOutputPreset) {
             val presetId = activePresetMap[detected] ?: return
             val all = PresetStore.BUILT_IN_PRESETS + userPresets

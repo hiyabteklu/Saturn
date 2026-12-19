@@ -26,6 +26,12 @@ set(SATURN_SOURCES
     dsp/ClarityDsp.cpp
     dsp/SubBassDsp.cpp
     dsp/SpatialDsp.cpp
+    dsp/SignatureTables.cpp
+    dsp/SaturnPowerDsp.cpp
+    dsp/SaturnSpatialSuiteDsp.cpp
+    dsp/SaturnCrystalDsp.cpp
+    dsp/ReverbDsp.cpp
+    dsp/AgcDsp.cpp
     dsp/DynamicsDsp.cpp
     dsp/ConvolverDsp.cpp
     dsp/LookaheadLimiter.cpp

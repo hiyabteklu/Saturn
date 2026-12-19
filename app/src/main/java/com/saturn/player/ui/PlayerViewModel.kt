@@ -13,8 +13,10 @@ import com.saturn.player.NativeEngine
 import com.saturn.player.NativeEngine.ParamId
 import com.saturn.player.data.AppSettings
 import com.saturn.player.data.AudioOutputType
+import com.saturn.player.data.EqSlotState
 import com.saturn.player.data.LyricLine
 import com.saturn.player.data.M3uParser
+import com.saturn.player.data.OutputClass
 import com.saturn.player.data.PlaylistEntity
 import com.saturn.player.data.PlaylistSummary
 import com.saturn.player.data.RepeatMode
@@ -43,6 +45,8 @@ data class EngineTelemetry(
     val rmsL: Float = 0f,
     val rmsR: Float = 0f,
     val limiterGrDb: Float = 0f,
+    val abCompDb: Float = 0f,
+    val detectedCliff: Float = 0f,
     val outputInfo: NativeEngine.OutputInfo = NativeEngine.OutputInfo(48000, 0, 0, false, 0, 0, 0, 0f, 0f)
 )
 
@@ -76,7 +80,47 @@ data class DspParamSnapshot(
     val convolverPreDelayMs: Float = 0f,
     val limiterEnabled: Boolean = true,
     val limiterCeilingDb: Float = -0.1f,
-    val limiterReleaseMs: Float = 120f
+    val limiterReleaseMs: Float = 120f,
+    // Batch S Signature Sound & Batch C2
+    val outputClass: Int = 1,
+    val abBypassSignature: Boolean = false,
+    val abLoudnessMatch: Boolean = true,
+    val powerEnabled: Boolean = false,
+    val powerMode: Int = 1,
+    val powerAmount: Float = 65f,
+    val powerContour: Float = 50f,
+    val powerDynamics: Float = 45f,
+    val powerWarmth: Float = 30f,
+    val powerWidth: Float = 70f,
+    val powerPresenceDb: Float = 1.2f,
+    val powerBassDb: Float = 1f,
+    val spatialSuiteEnabled: Boolean = false,
+    val surroundVariant: Int = 1,
+    val surroundDistance: Float = 50f,
+    val surroundRoom: Float = 50f,
+    val zBass: Float = 50f,
+    val zBassCutoffHz: Float = 95f,
+    val zBassHarmBal: Float = 70f,
+    val zTreble: Float = 45f,
+    val zTrebleGuard: Float = 55f,
+    val zSurround: Float = 60f,
+    val zBoost: Float = 20f,
+    val crystalEnabled: Boolean = false,
+    val crystalMode: Int = 0,
+    val crystalAmount: Float = 42f,
+    val crystalAttack: Float = 55f,
+    val crystalSustain: Float = 58f,
+    val crystalAir: Float = 52f,
+    val crystalExtension: Float = 0f,
+    val crystalDeharsh: Float = 45f,
+    val reverbEnabled: Boolean = false,
+    val reverbMode: Int = 0,
+    val reverbLevel: Float = 25f,
+    val reverbDepth: Float = 50f,
+    val agcEnabled: Boolean = false,
+    val agcDepth: Float = 60f,
+    val balance: Float = 0f,
+    val monoOutput: Boolean = false
 )
 
 /**
@@ -142,6 +186,15 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     private val _activeOutput = MutableStateFlow(AudioOutputType.SPEAKER)
     val activeOutput: StateFlow<AudioOutputType> = _activeOutput.asStateFlow()
+
+    private val _activeOutputClass = MutableStateFlow(OutputClass.PHONE_SPEAKER)
+    val activeOutputClass: StateFlow<OutputClass> = _activeOutputClass.asStateFlow()
+
+    private val _eqSlots = MutableStateFlow(PresetStore.defaultEqSlots())
+    val eqSlots: StateFlow<List<EqSlotState>> = _eqSlots.asStateFlow()
+
+    private val _activeEqSlot = MutableStateFlow(0)
+    val activeEqSlot: StateFlow<Int> = _activeEqSlot.asStateFlow()
 
     private val _lyrics = MutableStateFlow<List<LyricLine>>(emptyList())
     val lyrics: StateFlow<List<LyricLine>> = _lyrics.asStateFlow()
@@ -228,6 +281,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         serviceJobs.add(viewModelScope.launch { svc.repeatMode.collect { _repeatMode.value = it } })
         serviceJobs.add(viewModelScope.launch { svc.shuffleEnabled.collect { _shuffleEnabled.value = it } })
         serviceJobs.add(viewModelScope.launch { svc.activeOutput.collect { _activeOutput.value = it } })
+        serviceJobs.add(viewModelScope.launch { svc.activeOutputClass.collect { _activeOutputClass.value = it } })
+        serviceJobs.add(viewModelScope.launch { svc.eqSlots.collect { _eqSlots.value = it; _eqVersion.value++ } })
+        serviceJobs.add(viewModelScope.launch { svc.activeEqSlot.collect { _activeEqSlot.value = it; _eqVersion.value++ } })
         serviceJobs.add(viewModelScope.launch { svc.lyrics.collect { _lyrics.value = it } })
         serviceJobs.add(viewModelScope.launch { svc.sleepRemainingSec.collect { _sleepRemainingSec.value = it } })
         serviceJobs.add(viewModelScope.launch { svc.abLoopState.collect { _abLoop.value = it } })
@@ -260,6 +316,8 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                         rmsL = lv.rmsL,
                         rmsR = lv.rmsR,
                         limiterGrDb = lv.limiterGrDb,
+                        abCompDb = NativeEngine.abCompDb(),
+                        detectedCliff = NativeEngine.detectedCliff(),
                         outputInfo = oi
                     )
                 }
@@ -308,7 +366,46 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             convolverPreDelayMs = svc.getParam(ParamId.CONVOLVER_PRE_DELAY_MS),
             limiterEnabled = svc.getParam(ParamId.LIMITER_ENABLED) >= 0.5f,
             limiterCeilingDb = svc.getParam(ParamId.LIMITER_CEILING_DB),
-            limiterReleaseMs = svc.getParam(ParamId.LIMITER_RELEASE_MS)
+            limiterReleaseMs = svc.getParam(ParamId.LIMITER_RELEASE_MS),
+            outputClass = svc.getParam(ParamId.OUTPUT_CLASS).toInt(),
+            abBypassSignature = svc.getParam(ParamId.AB_BYPASS_SIGNATURE) >= 0.5f,
+            abLoudnessMatch = svc.getParam(ParamId.AB_LOUDNESS_MATCH) >= 0.5f,
+            powerEnabled = svc.getParam(ParamId.POWER_ENABLED) >= 0.5f,
+            powerMode = svc.getParam(ParamId.POWER_MODE).toInt(),
+            powerAmount = svc.getParam(ParamId.POWER_AMOUNT),
+            powerContour = svc.getParam(ParamId.POWER_CONTOUR),
+            powerDynamics = svc.getParam(ParamId.POWER_DYNAMICS),
+            powerWarmth = svc.getParam(ParamId.POWER_WARMTH),
+            powerWidth = svc.getParam(ParamId.POWER_WIDTH),
+            powerPresenceDb = svc.getParam(ParamId.POWER_PRESENCE_DB),
+            powerBassDb = svc.getParam(ParamId.POWER_BASS_DB),
+            spatialSuiteEnabled = svc.getParam(ParamId.SPATIAL_SUITE_ENABLED) >= 0.5f,
+            surroundVariant = svc.getParam(ParamId.SURROUND_VARIANT).toInt(),
+            surroundDistance = svc.getParam(ParamId.SURROUND_DISTANCE),
+            surroundRoom = svc.getParam(ParamId.SURROUND_ROOM),
+            zBass = svc.getParam(ParamId.Z_BASS),
+            zBassCutoffHz = svc.getParam(ParamId.Z_BASS_CUTOFF_HZ),
+            zBassHarmBal = svc.getParam(ParamId.Z_BASS_HARM_BAL),
+            zTreble = svc.getParam(ParamId.Z_TREBLE),
+            zTrebleGuard = svc.getParam(ParamId.Z_TREBLE_GUARD),
+            zSurround = svc.getParam(ParamId.Z_SURROUND),
+            zBoost = svc.getParam(ParamId.Z_BOOST),
+            crystalEnabled = svc.getParam(ParamId.CRYSTAL_ENABLED) >= 0.5f,
+            crystalMode = svc.getParam(ParamId.CRYSTAL_MODE).toInt(),
+            crystalAmount = svc.getParam(ParamId.CRYSTAL_AMOUNT),
+            crystalAttack = svc.getParam(ParamId.CRYSTAL_ATTACK),
+            crystalSustain = svc.getParam(ParamId.CRYSTAL_SUSTAIN),
+            crystalAir = svc.getParam(ParamId.CRYSTAL_AIR),
+            crystalExtension = svc.getParam(ParamId.CRYSTAL_EXTENSION),
+            crystalDeharsh = svc.getParam(ParamId.CRYSTAL_DEHARSH),
+            reverbEnabled = svc.getParam(ParamId.REVERB_ENABLED) >= 0.5f,
+            reverbMode = svc.getParam(ParamId.REVERB_MODE).toInt(),
+            reverbLevel = svc.getParam(ParamId.REVERB_LEVEL),
+            reverbDepth = svc.getParam(ParamId.REVERB_DEPTH),
+            agcEnabled = svc.getParam(ParamId.AGC_ENABLED) >= 0.5f,
+            agcDepth = svc.getParam(ParamId.AGC_DEPTH),
+            balance = svc.getParam(ParamId.BALANCE),
+            monoOutput = svc.getParam(ParamId.MONO_OUTPUT) >= 0.5f
         )
         _eqVersion.value++
     }
@@ -360,6 +457,47 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
 
     fun resetEqFlat() {
         service?.resetEqFlat()
+        _eqVersion.value++
+    }
+
+    // Batch S Signature & EQ Slot actions
+    fun applySignaturePreset(outputClass: OutputClass = _activeOutputClass.value) {
+        service?.applySignaturePreset(outputClass)
+        refreshDspSnapshot()
+    }
+
+    fun setOutputClass(outputClass: OutputClass) {
+        service?.setOutputClass(outputClass)
+        refreshDspSnapshot()
+    }
+
+    fun toggleAbBypass() {
+        service?.toggleAbBypass()
+        refreshDspSnapshot()
+    }
+
+    fun selectEqSlot(slotIndex: Int) {
+        service?.selectEqSlot(slotIndex)
+        refreshDspSnapshot()
+    }
+
+    fun setEqSlotLayout(bandCount: Int) {
+        service?.setEqSlotLayout(bandCount)
+        refreshDspSnapshot()
+    }
+
+    fun setEqSlotX2(enabled: Boolean) {
+        service?.setEqSlotX2(enabled)
+        refreshDspSnapshot()
+    }
+
+    fun applyAuthoredEqPreset(presetIndex: Int) {
+        service?.applyAuthoredEqPreset(presetIndex)
+        refreshDspSnapshot()
+    }
+
+    fun setEqSlotBand(bandIndex: Int, gainDb: Float) {
+        service?.setEqSlotBand(bandIndex, gainDb)
         _eqVersion.value++
     }
 

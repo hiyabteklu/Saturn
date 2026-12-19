@@ -1,6 +1,7 @@
 package com.saturn.player.ui.screens
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,6 +33,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.saturn.player.NativeEngine.ParamId
 import com.saturn.player.data.AudioOutputType
+import com.saturn.player.data.EqSlotState
+import com.saturn.player.data.OutputClass
 import com.saturn.player.prefs.PresetStore
 import com.saturn.player.prefs.SoundPreset
 import com.saturn.player.ui.DspParamSnapshot
@@ -55,22 +58,22 @@ import com.saturn.player.ui.theme.SaturnType
 import java.util.Locale
 import kotlin.math.log10
 
-private val ISO_10_FREQS = floatArrayOf(31.25f, 62.5f, 125f, 250f, 500f, 1000f, 2000f, 4000f, 8000f, 16000f)
-private val ISO_10_LABELS = arrayOf("31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k")
-
 /**
- * Sound Studio screen (docs/DESIGN.md §7):
- * Master switch + preset selector, signal-order ChainStrip, and EQ | Enhance | Room | Output tabs.
+ * Sound Studio screen (docs/DESIGN.md §7, docs/SIGNATURE_SOUND.md, docs/EFFECT_MODES.md):
+ * Master switch + preset selector, signal-order ChainStrip, and
+ * Signature | EQ | Enhance | Room | Output tabs.
  */
 @Composable
 fun SoundScreen(
     dsp: DspParamSnapshot,
     outputGain: Float,
-    graphicEq10: List<Float>,
+    eqSlots: List<EqSlotState>,
+    activeEqSlot: Int,
     selectedEqBand: Int,
     eqVersion: Int,
     telemetry: EngineTelemetry,
     activeOutput: AudioOutputType,
+    activeOutputClass: OutputClass,
     activePresetId: String,
     userPresets: List<SoundPreset>,
     irLoaded: Boolean,
@@ -78,9 +81,16 @@ fun SoundScreen(
     sampleEqCurve: (FloatArray, FloatArray) -> Unit,
     onSetParam: (ParamId, Float) -> Unit,
     onSetGain: (Float) -> Unit,
+    onApplySignature: (OutputClass) -> Unit,
+    onSelectOutputClass: (OutputClass) -> Unit,
+    onToggleAbBypass: () -> Unit,
+    onSelectEqSlot: (Int) -> Unit,
+    onSetEqLayout: (Int) -> Unit,
+    onSetEqX2: (Boolean) -> Unit,
+    onApplyEqPreset: (Int) -> Unit,
+    onSetEqSlotBand: (Int, Float) -> Unit,
     onSelectEqBand: (Int) -> Unit,
     onSetEqBand: (Int, Float, Float, Float) -> Unit,
-    onSetGraphicBand: (Int, Float) -> Unit,
     onResetEqFlat: () -> Unit,
     onApplyPreset: (SoundPreset) -> Unit,
     onSavePreset: (String) -> Unit,
@@ -90,31 +100,32 @@ fun SoundScreen(
     contentPadding: PaddingValues
 ) {
     val palette = SaturnTheme.palette
-    var tab by remember { mutableIntStateOf(0) } // 0=EQ, 1=Enhance, 2=Room, 3=Output
+    var tab by remember { mutableIntStateOf(0) } // 0=Signature, 1=EQ, 2=Enhance, 3=Room, 4=Output
     var showPresets by remember { mutableStateOf(false) }
+    var showOutputPicker by remember { mutableStateOf(false) }
+    var showEqPresetPicker by remember { mutableStateOf(false) }
+    var expandPower by remember { mutableStateOf(false) }
+    var expandSpatial by remember { mutableStateOf(false) }
+    var expandCrystal by remember { mutableStateOf(false) }
 
     val allPresets = remember(userPresets) { PresetStore.BUILT_IN_PRESETS + userPresets }
     val activePresetName = allPresets.firstOrNull { it.id == activePresetId }?.name ?: "Custom"
+    val currentSlot = eqSlots.getOrElse(activeEqSlot.coerceIn(0, 3)) { EqSlotState() }
 
-    // Maintain 20 editable parametric band mirrors for smooth dragging & pinch-Q
     val paramBands = remember {
         mutableStateListOf<EqBandState>().apply {
-            val base = listOf(
-                20f, 31.5f, 45f, 63f, 90f, 125f, 180f, 250f, 360f, 500f,
-                710f, 1000f, 1400f, 2000f, 2800f, 4000f, 5600f, 8000f, 11300f, 16000f
-            )
-            base.forEach { add(EqBandState(it, 0f, 1.4f)) }
+            PresetStore.EQ_20_FREQS.forEach { add(EqBandState(it, 0f, 1.8f)) }
         }
     }
 
     val chainNodes = listOf(
         ChainNode("gain", "Gain", true, SaturnIcons.Speaker),
-        ChainNode("clarity", "Clarity", dsp.clarityEnabled, SaturnIcons.Equalizer),
-        ChainNode("sub", "Sub Bass", dsp.subBassEnabled, SaturnIcons.Album),
-        ChainNode("spatial", "Spatial", dsp.spatialEnabled, SaturnIcons.Headphones),
+        ChainNode("crystal", "Crystal", dsp.crystalEnabled && !dsp.abBypassSignature, SaturnIcons.Equalizer),
+        ChainNode("zspace", "Spatial", dsp.spatialSuiteEnabled && !dsp.abBypassSignature, SaturnIcons.Headphones),
+        ChainNode("power", "Power", dsp.powerEnabled && !dsp.abBypassSignature, SaturnIcons.Speed),
         ChainNode("eq", "EQ", dsp.eqEnabled, SaturnIcons.Sliders),
-        ChainNode("dyn", "Dynamics", dsp.dynamicsEnabled, SaturnIcons.Speed),
-        ChainNode("room", "Room", dsp.convolverEnabled, SaturnIcons.SaturnDisc),
+        ChainNode("agc", "AGC", dsp.agcEnabled, SaturnIcons.Album),
+        ChainNode("room", "Room", dsp.reverbEnabled || dsp.convolverEnabled, SaturnIcons.SaturnDisc),
         ChainNode("lim", "Limiter", dsp.limiterEnabled, SaturnIcons.Check)
     )
 
@@ -156,41 +167,259 @@ fun SoundScreen(
             nodes = chainNodes,
             onToggleNode = { id ->
                 when (id) {
-                    "clarity" -> onSetParam(ParamId.CLARITY_ENABLED, if (dsp.clarityEnabled) 0f else 1f)
-                    "sub" -> onSetParam(ParamId.SUB_BASS_ENABLED, if (dsp.subBassEnabled) 0f else 1f)
-                    "spatial" -> onSetParam(ParamId.SPATIAL_ENABLED, if (dsp.spatialEnabled) 0f else 1f)
+                    "crystal" -> onSetParam(ParamId.CRYSTAL_ENABLED, if (dsp.crystalEnabled) 0f else 1f)
+                    "zspace" -> onSetParam(ParamId.SPATIAL_SUITE_ENABLED, if (dsp.spatialSuiteEnabled) 0f else 1f)
+                    "power" -> onSetParam(ParamId.POWER_ENABLED, if (dsp.powerEnabled) 0f else 1f)
                     "eq" -> onSetParam(ParamId.EQ_ENABLED, if (dsp.eqEnabled) 0f else 1f)
-                    "dyn" -> onSetParam(ParamId.DYNAMICS_ENABLED, if (dsp.dynamicsEnabled) 0f else 1f)
-                    "room" -> onSetParam(ParamId.CONVOLVER_ENABLED, if (dsp.convolverEnabled) 0f else 1f)
+                    "agc" -> onSetParam(ParamId.AGC_ENABLED, if (dsp.agcEnabled) 0f else 1f)
+                    "room" -> onSetParam(ParamId.REVERB_ENABLED, if (dsp.reverbEnabled) 0f else 1f)
                     "lim" -> onSetParam(ParamId.LIMITER_ENABLED, if (dsp.limiterEnabled) 0f else 1f)
-                    "gain" -> tab = 3
+                    "gain" -> tab = 4
                 }
             },
             onOpenNode = { id ->
                 tab = when (id) {
-                    "eq" -> 0
-                    "clarity", "sub", "spatial", "dyn" -> 1
-                    "room" -> 2
-                    else -> 3
+                    "crystal", "zspace", "power" -> 0
+                    "eq" -> 1
+                    "room" -> 3
+                    "gain", "agc", "lim" -> 4
+                    else -> 2
                 }
             }
         )
 
-        // Sub-tabs: EQ | Enhance | Room | Output
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("EQ", "Enhance", "Room", "Output").forEachIndexed { idx, label ->
+        // Sub-tabs: Signature | EQ | Enhance | Room | Output
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            listOf("Signature", "EQ", "Enhance", "Room", "Output").forEachIndexed { idx, label ->
                 GlassChip(
                     text = label,
                     selected = tab == idx,
-                    onClick = { tab = idx },
-                    modifier = Modifier.weight(1f)
+                    onClick = { tab = idx }
                 )
             }
         }
 
         when (tab) {
             0 -> {
-                // EQ Curve + live spectrum underlay
+                // --- SIGNATURE PAGE ---
+                GlassPanel(
+                    modifier = Modifier.fillMaxWidth(),
+                    glowActive = (dsp.powerEnabled || dsp.spatialSuiteEnabled || dsp.crystalEnabled) && !dsp.abBypassSignature
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("SATURN SIGNATURE", style = SaturnType.Title, color = palette.textPrimary)
+                                Text("DEVICE-AWARE MASTERING + ROOM + CRYSTAL", style = SaturnType.LabelCaps, color = palette.textTertiary)
+                            }
+                            GlassChip(
+                                text = activeOutputClass.label,
+                                selected = false,
+                                onClick = { showOutputPicker = true }
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            GlassChip(
+                                text = "Apply Signature",
+                                selected = true,
+                                onClick = { onApplySignature(activeOutputClass) },
+                                modifier = Modifier.weight(1f)
+                            )
+                            val abText = if (dsp.abBypassSignature) {
+                                "B: Bypass"
+                            } else {
+                                String.format(Locale.US, "A: On %+.1f dB", telemetry.abCompDb)
+                            }
+                            GlassChip(
+                                text = abText,
+                                selected = !dsp.abBypassSignature,
+                                onClick = onToggleAbBypass
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Loudness-Matched A/B", style = SaturnType.Caption, color = palette.textSecondary)
+                            GlassSwitch(
+                                checked = dsp.abLoudnessMatch,
+                                onCheckedChange = { onSetParam(ParamId.AB_LOUDNESS_MATCH, if (it) 1f else 0f) },
+                                contentDescription = "Loudness match A/B"
+                            )
+                        }
+                    }
+                }
+
+                // 1. SATURN POWER
+                SignatureEngineCard(
+                    title = "SATURN POWER",
+                    subtitle = "CONTOUR, 4-BAND DYNAMICS, WARMTH & WIDTH",
+                    enabled = dsp.powerEnabled,
+                    onToggle = { onSetParam(ParamId.POWER_ENABLED, if (it) 1f else 0f) },
+                    expanded = expandPower,
+                    onToggleExpand = { expandPower = !expandPower },
+                    heroKnob = {
+                        RotaryKnob(
+                            label = "Amount",
+                            value = dsp.powerAmount,
+                            valueRange = 0f..100f,
+                            defaultValue = 65f,
+                            valueText = "${dsp.powerAmount.toInt()}%",
+                            enabled = dsp.powerEnabled,
+                            onValueChange = { onSetParam(ParamId.POWER_AMOUNT, it) }
+                        )
+                    },
+                    modeRow = {
+                        PresetStore.POWER_MODE_NAMES.forEachIndexed { idx, name ->
+                            GlassChip(
+                                text = name,
+                                selected = dsp.powerMode == idx,
+                                onClick = { onSetParam(ParamId.POWER_MODE, idx.toFloat()) }
+                            )
+                        }
+                    },
+                    details = {
+                        FineSlider("Contour", dsp.powerContour, 0f..100f, "${dsp.powerContour.toInt()}%") {
+                            onSetParam(ParamId.POWER_CONTOUR, it)
+                        }
+                        FineSlider("Dynamics", dsp.powerDynamics, 0f..100f, "${dsp.powerDynamics.toInt()}%") {
+                            onSetParam(ParamId.POWER_DYNAMICS, it)
+                        }
+                        FineSlider("Warmth", dsp.powerWarmth, 0f..100f, "${dsp.powerWarmth.toInt()}%") {
+                            onSetParam(ParamId.POWER_WARMTH, it)
+                        }
+                        FineSlider("Width", dsp.powerWidth, 0f..100f, "${dsp.powerWidth.toInt()}%") {
+                            onSetParam(ParamId.POWER_WIDTH, it)
+                        }
+                        FineSlider("Bass", dsp.powerBassDb, -6f..6f, String.format(Locale.US, "%+.1f dB", dsp.powerBassDb)) {
+                            onSetParam(ParamId.POWER_BASS_DB, it)
+                        }
+                        FineSlider("Presence", dsp.powerPresenceDb, -6f..6f, String.format(Locale.US, "%+.1f dB", dsp.powerPresenceDb)) {
+                            onSetParam(ParamId.POWER_PRESENCE_DB, it)
+                        }
+                    }
+                )
+
+                // 2. SATURN SPATIAL SUITE
+                SignatureEngineCard(
+                    title = "SATURN SPATIAL SUITE",
+                    subtitle = "Z-BASS, Z-SURROUND, Z-TREBLE & Z-BOOST",
+                    enabled = dsp.spatialSuiteEnabled,
+                    onToggle = { onSetParam(ParamId.SPATIAL_SUITE_ENABLED, if (it) 1f else 0f) },
+                    expanded = expandSpatial,
+                    onToggleExpand = { expandSpatial = !expandSpatial },
+                    heroKnob = {
+                        RotaryKnob(
+                            label = "Z-Surround",
+                            value = dsp.zSurround,
+                            valueRange = 0f..100f,
+                            defaultValue = 60f,
+                            valueText = "${dsp.zSurround.toInt()}%",
+                            enabled = dsp.spatialSuiteEnabled,
+                            onValueChange = { onSetParam(ParamId.Z_SURROUND, it) }
+                        )
+                    },
+                    modeRow = {
+                        PresetStore.SURROUND_VARIANT_NAMES.forEachIndexed { idx, name ->
+                            GlassChip(
+                                text = name,
+                                selected = dsp.surroundVariant == idx,
+                                onClick = { onSetParam(ParamId.SURROUND_VARIANT, idx.toFloat()) }
+                            )
+                        }
+                        Spacer(Modifier.width(6.dp))
+                        PresetStore.SPATIAL_PRESET_NAMES.forEachIndexed { idx, name ->
+                            GlassChip(
+                                text = name,
+                                selected = false,
+                                onClick = {
+                                    when (idx) {
+                                        0 -> { onSetParam(ParamId.Z_BASS, 62f); onSetParam(ParamId.Z_TREBLE, 58f); onSetParam(ParamId.Z_SURROUND, 64f); onSetParam(ParamId.Z_BOOST, 32f); onSetParam(ParamId.SURROUND_VARIANT, 1f) }
+                                        1 -> { onSetParam(ParamId.Z_BASS, 50f); onSetParam(ParamId.Z_TREBLE, 52f); onSetParam(ParamId.Z_SURROUND, 56f); onSetParam(ParamId.Z_BOOST, 28f); onSetParam(ParamId.SURROUND_VARIANT, 1f) }
+                                        2 -> { onSetParam(ParamId.Z_BASS, 24f); onSetParam(ParamId.Z_TREBLE, 48f); onSetParam(ParamId.Z_SURROUND, 40f); onSetParam(ParamId.Z_BOOST, 18f); onSetParam(ParamId.SURROUND_VARIANT, 0f) }
+                                        3 -> { onSetParam(ParamId.Z_BASS, 76f); onSetParam(ParamId.Z_TREBLE, 60f); onSetParam(ParamId.Z_SURROUND, 70f); onSetParam(ParamId.Z_BOOST, 42f); onSetParam(ParamId.SURROUND_VARIANT, 2f) }
+                                        4 -> { onSetParam(ParamId.Z_BASS, 32f); onSetParam(ParamId.Z_TREBLE, 36f); onSetParam(ParamId.Z_SURROUND, 78f); onSetParam(ParamId.Z_BOOST, 10f); onSetParam(ParamId.SURROUND_VARIANT, 2f) }
+                                        5 -> { onSetParam(ParamId.Z_BASS, 72f); onSetParam(ParamId.Z_TREBLE, 54f); onSetParam(ParamId.Z_SURROUND, 88f); onSetParam(ParamId.Z_BOOST, 36f); onSetParam(ParamId.SURROUND_VARIANT, 2f) }
+                                        else -> { onSetParam(ParamId.Z_BASS, 30f); onSetParam(ParamId.Z_TREBLE, 28f); onSetParam(ParamId.Z_SURROUND, 42f); onSetParam(ParamId.Z_BOOST, 50f); onSetParam(ParamId.SURROUND_VARIANT, 0f) }
+                                    }
+                                }
+                            )
+                        }
+                    },
+                    details = {
+                        FineSlider("Z-Bass", dsp.zBass, 0f..100f, "${dsp.zBass.toInt()}%") { onSetParam(ParamId.Z_BASS, it) }
+                        FineSlider("Z-Treble", dsp.zTreble, 0f..100f, "${dsp.zTreble.toInt()}%") { onSetParam(ParamId.Z_TREBLE, it) }
+                        FineSlider("Z-Boost", dsp.zBoost, 0f..100f, "${dsp.zBoost.toInt()}%") { onSetParam(ParamId.Z_BOOST, it) }
+                        FineSlider("Bass Cutoff", dsp.zBassCutoffHz, 40f..150f, "${dsp.zBassCutoffHz.toInt()} Hz") { onSetParam(ParamId.Z_BASS_CUTOFF_HZ, it) }
+                        FineSlider("Harmonic Bal", dsp.zBassHarmBal, 0f..100f, "${dsp.zBassHarmBal.toInt()}%") { onSetParam(ParamId.Z_BASS_HARM_BAL, it) }
+                        FineSlider("Sibilance Guard", dsp.zTrebleGuard, 0f..100f, "${dsp.zTrebleGuard.toInt()}%") { onSetParam(ParamId.Z_TREBLE_GUARD, it) }
+                        FineSlider("Room Size", dsp.surroundRoom, 0f..100f, "${dsp.surroundRoom.toInt()}%") { onSetParam(ParamId.SURROUND_ROOM, it) }
+                    }
+                )
+
+                // 3. SATURN CRYSTAL
+                SignatureEngineCard(
+                    title = "SATURN CRYSTAL",
+                    subtitle = if (telemetry.detectedCliff > 0.2f) {
+                        "LOSSY CLIFF DETECTED (${(telemetry.detectedCliff * 100f).toInt()}%) — AIR ACTIVE"
+                    } else {
+                        "TRANSIENTS, HARMONIC EXCITER & CRYSTAL+"
+                    },
+                    enabled = dsp.crystalEnabled,
+                    onToggle = { onSetParam(ParamId.CRYSTAL_ENABLED, if (it) 1f else 0f) },
+                    expanded = expandCrystal,
+                    onToggleExpand = { expandCrystal = !expandCrystal },
+                    heroKnob = {
+                        RotaryKnob(
+                            label = "Amount",
+                            value = dsp.crystalAmount,
+                            valueRange = 0f..100f,
+                            defaultValue = 42f,
+                            valueText = "${dsp.crystalAmount.toInt()}%",
+                            enabled = dsp.crystalEnabled,
+                            onValueChange = { onSetParam(ParamId.CRYSTAL_AMOUNT, it) }
+                        )
+                    },
+                    modeRow = {
+                        PresetStore.CRYSTAL_MODE_NAMES.forEachIndexed { idx, name ->
+                            GlassChip(
+                                text = name,
+                                selected = dsp.crystalMode == idx,
+                                onClick = {
+                                    onSetParam(ParamId.CRYSTAL_MODE, idx.toFloat())
+                                    if (idx == 1) onSetParam(ParamId.CRYSTAL_EXTENSION, 75f)
+                                    else if (idx == 3) onSetParam(ParamId.CRYSTAL_EXTENSION, 35f)
+                                    else onSetParam(ParamId.CRYSTAL_EXTENSION, 0f)
+                                }
+                            )
+                        }
+                    },
+                    details = {
+                        FineSlider("Attack", dsp.crystalAttack, 0f..100f, "${dsp.crystalAttack.toInt()}%") { onSetParam(ParamId.CRYSTAL_ATTACK, it) }
+                        FineSlider("Sustain", dsp.crystalSustain, 0f..100f, "${dsp.crystalSustain.toInt()}%") { onSetParam(ParamId.CRYSTAL_SUSTAIN, it) }
+                        FineSlider("Air", dsp.crystalAir, 0f..100f, "${dsp.crystalAir.toInt()}%") { onSetParam(ParamId.CRYSTAL_AIR, it) }
+                        FineSlider("Extension+", dsp.crystalExtension, 0f..100f, "${dsp.crystalExtension.toInt()}%") { onSetParam(ParamId.CRYSTAL_EXTENSION, it) }
+                        FineSlider("De-Harsh", dsp.crystalDeharsh, 0f..100f, "${dsp.crystalDeharsh.toInt()}%") { onSetParam(ParamId.CRYSTAL_DEHARSH, it) }
+                    }
+                )
+            }
+
+            1 -> {
+                // --- EQ TAB (4 slots, 5/10/15/20/31 bands, X2 +-20 dB, 28 authored presets) ---
                 EqCurveView(
                     bands = paramBands,
                     selectedBand = selectedEqBand,
@@ -206,6 +435,72 @@ fun SoundScreen(
 
                 GlassPanel(modifier = Modifier.fillMaxWidth()) {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        // 4 EQ slots + X2 range switch
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                (0..3).forEach { s ->
+                                    GlassChip(
+                                        text = "EQ ${s + 1}",
+                                        selected = activeEqSlot == s,
+                                        onClick = { onSelectEqSlot(s) }
+                                    )
+                                }
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Text("X2", style = SaturnType.LabelCaps, color = if (currentSlot.x2Range) palette.textPrimary else palette.textTertiary)
+                                GlassSwitch(
+                                    checked = currentSlot.x2Range,
+                                    onCheckedChange = onSetEqX2,
+                                    contentDescription = "Double EQ range to +-20 dB"
+                                )
+                            }
+                        }
+
+                        // Layout selector (5/10/15/20/31 bands)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            PresetStore.EQ_LAYOUT_COUNTS.forEach { count ->
+                                GlassChip(
+                                    text = "$count",
+                                    selected = currentSlot.bandCount == count,
+                                    onClick = { onSetEqLayout(count) },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+
+                        // 28 Authored EQ preset selector (< Preset >)
+                        val eqPresetLabel = if (currentSlot.presetIndex in PresetStore.EQ_PRESETS_10.indices) {
+                            PresetStore.EQ_PRESETS_10[currentSlot.presetIndex].first
+                        } else "Custom"
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            GlassChip(text = "<", selected = false, onClick = {
+                                val next = if (currentSlot.presetIndex <= 0) PresetStore.EQ_PRESETS_10.lastIndex else currentSlot.presetIndex - 1
+                                onApplyEqPreset(next)
+                            })
+                            GlassChip(
+                                text = eqPresetLabel,
+                                selected = true,
+                                onClick = { showEqPresetPicker = true },
+                                modifier = Modifier.weight(1f)
+                            )
+                            GlassChip(text = ">", selected = false, onClick = {
+                                val next = if (currentSlot.presetIndex >= PresetStore.EQ_PRESETS_10.lastIndex) 0 else currentSlot.presetIndex + 1
+                                onApplyEqPreset(next)
+                            })
+                        }
+
+                        // Preamp & Auto
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
@@ -228,8 +523,12 @@ fun SoundScreen(
                             bubbleText = { String.format(Locale.US, "%+.1f dB", it) },
                             contentDescription = "EQ preamp gain"
                         )
+
+                        // Band sliders
+                        val freqs = PresetStore.freqsForCount(currentSlot.bandCount)
+                        val maxAbs = if (currentSlot.x2Range) 20f else 10f
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                            Text("10-BAND QUICK EQ", style = SaturnType.LabelCaps, color = palette.textTertiary)
+                            Text("${currentSlot.bandCount}-BAND EQ (±${maxAbs.toInt()} dB)", style = SaturnType.LabelCaps, color = palette.textTertiary)
                             Text(
                                 "RESET FLAT",
                                 style = SaturnType.LabelCaps,
@@ -240,19 +539,15 @@ fun SoundScreen(
                                 }
                             )
                         }
-                        ISO_10_LABELS.forEachIndexed { i, lbl ->
-                            val v = graphicEq10.getOrElse(i) { 0f }
+                        freqs.forEachIndexed { i, f ->
+                            val lbl = PresetStore.formatFreqLabel(f)
+                            val v = currentSlot.gainsDb.getOrElse(i) { 0f }
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text(lbl, style = SaturnType.NumeralSmall, color = palette.textTertiary, modifier = Modifier.width(34.dp))
+                                Text(lbl, style = SaturnType.NumeralSmall, color = palette.textTertiary, modifier = Modifier.width(36.dp))
                                 GlassSlider(
-                                    value = v,
-                                    valueRange = -15f..15f,
-                                    onValueChange = { db ->
-                                        onSetGraphicBand(i, db)
-                                        // Mirror into closest parametric slot for handle display
-                                        val idx20 = (i * 2 + 1).coerceIn(0, 19)
-                                        paramBands[idx20] = paramBands[idx20].copy(freqHz = ISO_10_FREQS[i], gainDb = db)
-                                    },
+                                    value = v.coerceIn(-maxAbs, maxAbs),
+                                    valueRange = -maxAbs..maxAbs,
+                                    onValueChange = { db -> onSetEqSlotBand(i, db) },
                                     modifier = Modifier.weight(1f),
                                     contentDescription = "$lbl Hz band"
                                 )
@@ -268,8 +563,8 @@ fun SoundScreen(
                 }
             }
 
-            1 -> {
-                // Enhance tab: 2x2 knob grids per module
+            2 -> {
+                // Enhance tab: Classic Clarity, Sub Bass, Spatial, Dynamics
                 ModuleKnobCard(
                     title = "CLARITY",
                     subtitle = "HARMONIC EXCITER & PHASE ALIGN",
@@ -390,10 +685,44 @@ fun SoundScreen(
                 }
             }
 
-            2 -> {
-                // Room / Convolver tab
+            3 -> {
+                // Room tab: Algorithmic Reverb (6 modes) + Partitioned FFT Convolver
                 ModuleKnobCard(
-                    title = "ROOM / CONVOLVER",
+                    title = "REVERB",
+                    subtitle = "8-LINE HADAMARD FDN ROOM & HALL ENGINE",
+                    enabled = dsp.reverbEnabled,
+                    onToggle = { onSetParam(ParamId.REVERB_ENABLED, if (it) 1f else 0f) }
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        PresetStore.REVERB_MODE_NAMES.forEachIndexed { idx, name ->
+                            GlassChip(
+                                text = name,
+                                selected = dsp.reverbMode == idx,
+                                onClick = { onSetParam(ParamId.REVERB_MODE, idx.toFloat()) }
+                            )
+                        }
+                    }
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                        RotaryKnob(
+                            "Level", dsp.reverbLevel, 0f..100f, defaultValue = 25f,
+                            valueText = "${dsp.reverbLevel.toInt()}%", enabled = dsp.reverbEnabled,
+                            onValueChange = { onSetParam(ParamId.REVERB_LEVEL, it) }
+                        )
+                        RotaryKnob(
+                            "Depth", dsp.reverbDepth, 0f..100f, defaultValue = 50f,
+                            valueText = "${dsp.reverbDepth.toInt()}%", enabled = dsp.reverbEnabled,
+                            onValueChange = { onSetParam(ParamId.REVERB_DEPTH, it) }
+                        )
+                    }
+                }
+
+                ModuleKnobCard(
+                    title = "CONVOLVER",
                     subtitle = "PARTITIONED FFT IMPULSE RESPONSE ENGINE",
                     enabled = dsp.convolverEnabled,
                     onToggle = { onSetParam(ParamId.CONVOLVER_ENABLED, if (it) 1f else 0f) }
@@ -425,7 +754,7 @@ fun SoundScreen(
             }
 
             else -> {
-                // Output tab: Gain, Meters, Limiter, Bit-Perfect, Profiler readout
+                // Output tab: Gain, Balance/Mono, AGC, Meters, Limiter, Bit-Perfect, Profiler readout
                 GlassPanel(modifier = Modifier.fillMaxWidth()) {
                     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                         val db = if (outputGain > 1e-4f) 20f * log10(outputGain) else -80f
@@ -438,11 +767,45 @@ fun SoundScreen(
                             onValueChange = onSetGain,
                             contentDescription = "Output gain"
                         )
+                        FineSlider(
+                            label = "Balance (L / R)",
+                            value = dsp.balance,
+                            range = -100f..100f,
+                            text = when {
+                                dsp.balance < -1f -> "L ${(-dsp.balance).toInt()}"
+                                dsp.balance > 1f -> "R ${dsp.balance.toInt()}"
+                                else -> "Center"
+                            },
+                            onChange = { onSetParam(ParamId.BALANCE, it) }
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Mono Output", style = SaturnType.Caption, color = palette.textSecondary)
+                            GlassSwitch(
+                                checked = dsp.monoOutput,
+                                onCheckedChange = { onSetParam(ParamId.MONO_OUTPUT, if (it) 1f else 0f) },
+                                contentDescription = "Mono output"
+                            )
+                        }
                         MeterView(
                             peakL = telemetry.peakL,
                             peakR = telemetry.peakR,
                             limiterGrDb = telemetry.limiterGrDb
                         )
+                    }
+                }
+
+                ModuleKnobCard(
+                    title = "AGC LEVELLER",
+                    subtitle = "TRANSPARENT RMS LOUDNESS STABILIZER",
+                    enabled = dsp.agcEnabled,
+                    onToggle = { onSetParam(ParamId.AGC_ENABLED, if (it) 1f else 0f) }
+                ) {
+                    FineSlider("Depth", dsp.agcDepth, 0f..100f, "${dsp.agcDepth.toInt()}%") {
+                        onSetParam(ParamId.AGC_DEPTH, it)
                     }
                 }
 
@@ -499,6 +862,67 @@ fun SoundScreen(
                                 onCheckedChange = { onSetParam(ParamId.BIT_PERFECT_MODE, if (it) 1f else 0f) },
                                 contentDescription = "Bit-perfect mode"
                             )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showOutputPicker) {
+        Dialog(onDismissRequest = { showOutputPicker = false }) {
+            GlassPanel(modifier = Modifier.fillMaxWidth(), cornerRadius = SaturnShape.PanelRadius) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("OUTPUT PROFILE", style = SaturnType.LabelCaps, color = palette.textTertiary)
+                    OutputClass.entries.forEach { cls ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .glass(cornerRadius = 14.dp, selected = cls == activeOutputClass)
+                                .clickable {
+                                    onSelectOutputClass(cls)
+                                    showOutputPicker = false
+                                }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(cls.label, style = SaturnType.BodyMedium, color = palette.textPrimary)
+                            if (cls == activeOutputClass) {
+                                Icon(SaturnIcons.Check, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showEqPresetPicker) {
+        Dialog(onDismissRequest = { showEqPresetPicker = false }) {
+            GlassPanel(modifier = Modifier.fillMaxWidth(), cornerRadius = SaturnShape.PanelRadius) {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Text("EQ PRESETS (28)", style = SaturnType.LabelCaps, color = palette.textTertiary)
+                    PresetStore.EQ_PRESETS_10.forEachIndexed { idx, (name, _) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .glass(cornerRadius = 12.dp, selected = idx == currentSlot.presetIndex)
+                                .clickable {
+                                    onApplyEqPreset(idx)
+                                    showEqPresetPicker = false
+                                }
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(name, style = SaturnType.BodyMedium, color = palette.textPrimary)
+                            if (idx == currentSlot.presetIndex) {
+                                Icon(SaturnIcons.Check, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(16.dp))
+                            }
                         }
                     }
                 }
@@ -569,6 +993,80 @@ fun SoundScreen(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun SignatureEngineCard(
+    title: String,
+    subtitle: String,
+    enabled: Boolean,
+    onToggle: (Boolean) -> Unit,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
+    heroKnob: @Composable () -> Unit,
+    modeRow: @Composable () -> Unit,
+    details: @Composable () -> Unit
+) {
+    val palette = SaturnTheme.palette
+    GlassPanel(modifier = Modifier.fillMaxWidth(), glowActive = enabled) {
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    heroKnob()
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(title, style = SaturnType.Title, color = palette.textPrimary)
+                        Text(subtitle, style = SaturnType.LabelCaps, color = palette.textTertiary)
+                    }
+                }
+                GlassSwitch(checked = enabled, onCheckedChange = onToggle, contentDescription = "Toggle $title")
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                modeRow()
+            }
+            Text(
+                text = if (expanded) "HIDE ADVANCED" else "ADVANCED CONTROLS",
+                style = SaturnType.LabelCaps,
+                color = palette.textSecondary,
+                modifier = Modifier.clickable { onToggleExpand() }
+            )
+            if (expanded) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    details()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun FineSlider(
+    label: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    text: String,
+    onChange: (Float) -> Unit
+) {
+    val palette = SaturnTheme.palette
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(label, style = SaturnType.Caption, color = palette.textSecondary)
+            Text(text, style = SaturnType.NumeralSmall, color = palette.textPrimary)
+        }
+        GlassSlider(value = value, valueRange = range, onValueChange = onChange, contentDescription = label)
     }
 }
 

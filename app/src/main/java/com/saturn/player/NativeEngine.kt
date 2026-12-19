@@ -65,7 +65,46 @@ object NativeEngine {
         CONVOLVER_PRE_DELAY_MS(34),
         LIMITER_ENABLED(35),
         LIMITER_CEILING_DB(36),
-        LIMITER_RELEASE_MS(37)
+        LIMITER_RELEASE_MS(37),
+        OUTPUT_CLASS(38),
+        AB_BYPASS_SIGNATURE(39),
+        AB_LOUDNESS_MATCH(40),
+        POWER_ENABLED(41),
+        POWER_MODE(42),
+        POWER_AMOUNT(43),
+        POWER_CONTOUR(44),
+        POWER_DYNAMICS(45),
+        POWER_WARMTH(46),
+        POWER_WIDTH(47),
+        POWER_PRESENCE_DB(48),
+        POWER_BASS_DB(49),
+        SPATIAL_SUITE_ENABLED(50),
+        SURROUND_VARIANT(51),
+        SURROUND_DISTANCE(52),
+        SURROUND_ROOM(53),
+        Z_BASS(54),
+        Z_BASS_CUTOFF_HZ(55),
+        Z_BASS_HARM_BAL(56),
+        Z_TREBLE(57),
+        Z_TREBLE_GUARD(58),
+        Z_SURROUND(59),
+        Z_BOOST(60),
+        CRYSTAL_ENABLED(61),
+        CRYSTAL_MODE(62),
+        CRYSTAL_AMOUNT(63),
+        CRYSTAL_ATTACK(64),
+        CRYSTAL_SUSTAIN(65),
+        CRYSTAL_AIR(66),
+        CRYSTAL_EXTENSION(67),
+        CRYSTAL_DEHARSH(68),
+        REVERB_ENABLED(69),
+        REVERB_MODE(70),
+        REVERB_LEVEL(71),
+        REVERB_DEPTH(72),
+        AGC_ENABLED(73),
+        AGC_DEPTH(74),
+        BALANCE(75),
+        MONO_OUTPUT(76)
     }
 
     data class Levels(
@@ -177,6 +216,14 @@ object NativeEngine {
     }
     fun trackInfoJson(): String = nativeGetTrackInfoJson()
 
+    // Signature Sound & Authored EQ Presets
+    fun applySignaturePreset(outputClass: Int) = nativeApplySignaturePreset(outputClass)
+    fun abCompDb(): Float = nativeGetAbCompDb()
+    fun detectedCliff(): Float = nativeGetDetectedCliff()
+    fun eqPresetCount(): Int = nativeGetEqPresetCount()
+    fun eqPresetName(index: Int): String = nativeGetEqPresetName(index)
+    fun applyEqPreset(index: Int) = nativeApplyEqPreset(index)
+
     // JNI externals (must match jni_bridge.cpp signatures verbatim)
     private external fun nativeCreate()
     private external fun nativeDestroy()
@@ -217,4 +264,11 @@ object NativeEngine {
     private external fun nativeGetXruns(): Int
     private external fun nativeGetOutputInfo(out8: FloatArray)
     private external fun nativeGetTrackInfoJson(): String
+
+    private external fun nativeApplySignaturePreset(outputClass: Int)
+    private external fun nativeGetAbCompDb(): Float
+    private external fun nativeGetDetectedCliff(): Float
+    private external fun nativeGetEqPresetCount(): Int
+    private external fun nativeGetEqPresetName(index: Int): String
+    private external fun nativeApplyEqPreset(index: Int)
 }

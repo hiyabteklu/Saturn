@@ -55,6 +55,27 @@ enum class AudioOutputType {
     SPEAKER, WIRED, BLUETOOTH
 }
 
+enum class OutputClass(val id: Int, val label: String) {
+    PHONE_SPEAKER(0, "Phone Speaker"),
+    WIRED_IN_EAR(1, "Wired Earphones"),
+    WIRED_OVER_EAR(2, "Wired Headphones"),
+    WIRELESS_EARBUDS(3, "Wireless Earbuds"),
+    BLUETOOTH_HEADPHONES(4, "Bluetooth Headphones"),
+    BLUETOOTH_SPEAKER(5, "BT Speaker / Car"),
+    USB_DAC(6, "USB DAC");
+
+    companion object {
+        fun fromId(id: Int): OutputClass = entries.firstOrNull { it.id == id } ?: WIRED_IN_EAR
+    }
+}
+
+data class EqSlotState(
+    val bandCount: Int = 10,          // 5, 10, 15, 20, or 31
+    val x2Range: Boolean = false,     // false = +-10 dB, true = +-20 dB
+    val presetIndex: Int = 0,         // index into PresetStore.EQ_PRESETS_10 (or -1 for custom)
+    val gainsDb: List<Float> = List(10) { 0f }
+)
+
 enum class ThemeMode {
     NAVY, AMOLED_ABYSS, SILVER_MIST
 }

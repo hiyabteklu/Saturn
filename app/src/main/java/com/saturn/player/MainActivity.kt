@@ -95,11 +95,13 @@ private fun SaturnApp(viewModel: PlayerViewModel, activity: ComponentActivity) {
     val repeatMode by viewModel.repeatMode.collectAsState()
     val shuffleEnabled by viewModel.shuffleEnabled.collectAsState()
     val activeOutput by viewModel.activeOutput.collectAsState()
+    val activeOutputClass by viewModel.activeOutputClass.collectAsState()
+    val eqSlots by viewModel.eqSlots.collectAsState()
+    val activeEqSlot by viewModel.activeEqSlot.collectAsState()
     val lyrics by viewModel.lyrics.collectAsState()
     val sleepRemaining by viewModel.sleepRemainingSec.collectAsState()
     val abLoop by viewModel.abLoop.collectAsState()
     val scanning by viewModel.scanning.collectAsState()
-    val graphicEq10 by viewModel.graphicEqBands.collectAsState()
     val selectedEqBand by viewModel.selectedEqBand.collectAsState()
     val eqVersion by viewModel.eqVersion.collectAsState()
     val playbackSpeed by viewModel.playbackSpeed.collectAsState()
@@ -369,11 +371,13 @@ private fun SaturnApp(viewModel: PlayerViewModel, activity: ComponentActivity) {
                         SoundScreen(
                             dsp = dsp,
                             outputGain = outputGain,
-                            graphicEq10 = graphicEq10,
+                            eqSlots = eqSlots,
+                            activeEqSlot = activeEqSlot,
                             selectedEqBand = selectedEqBand,
                             eqVersion = eqVersion,
                             telemetry = telemetry,
                             activeOutput = activeOutput,
+                            activeOutputClass = activeOutputClass,
                             activePresetId = activePresetId,
                             userPresets = userPresets,
                             irLoaded = irLoaded,
@@ -381,9 +385,16 @@ private fun SaturnApp(viewModel: PlayerViewModel, activity: ComponentActivity) {
                             sampleEqCurve = viewModel::sampleEqCurve,
                             onSetParam = { p, v -> viewModel.setParam(p, v) },
                             onSetGain = { viewModel.setOutputGain(it) },
+                            onApplySignature = { viewModel.applySignaturePreset(it) },
+                            onSelectOutputClass = { viewModel.setOutputClass(it) },
+                            onToggleAbBypass = { viewModel.toggleAbBypass() },
+                            onSelectEqSlot = { viewModel.selectEqSlot(it) },
+                            onSetEqLayout = { viewModel.setEqSlotLayout(it) },
+                            onSetEqX2 = { viewModel.setEqSlotX2(it) },
+                            onApplyEqPreset = { viewModel.applyAuthoredEqPreset(it) },
+                            onSetEqSlotBand = { i, db -> viewModel.setEqSlotBand(i, db) },
                             onSelectEqBand = { viewModel.selectEqBand(it) },
                             onSetEqBand = { i, f, db, q -> viewModel.setEqBand(i, f, db, q) },
-                            onSetGraphicBand = { i, db -> viewModel.setGraphicBand(i, db) },
                             onResetEqFlat = { viewModel.resetEqFlat() },
                             onApplyPreset = { viewModel.applyPreset(it) },
                             onSavePreset = { viewModel.saveCurrentPreset(it) },

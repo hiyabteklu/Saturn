@@ -1,6 +1,7 @@
 #include <jni.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <memory>
 #include <sstream>
 #include <string>
@@ -294,6 +295,54 @@ JNIEXPORT jstring JNICALL Java_com_saturn_player_NativeEngine_nativeGetTrackInfo
         << ",\"hasRgTrack\":" << (info.hasTrackGain ? "true" : "false")
         << "}";
     return env->NewStringUTF(oss.str().c_str());
+}
+
+// --- Signature Sound & Authored EQ Presets ---
+
+JNIEXPORT void JNICALL Java_com_saturn_player_NativeEngine_nativeApplySignaturePreset(
+    JNIEnv*, jobject, jint outputClass) {
+    if (!gEngine) return;
+    const int idx = std::clamp(static_cast<int>(outputClass), 0, static_cast<int>(saturn::OutputClass::Count) - 1);
+    saturn::DspChain::applySignatureToParams(gEngine->params(), static_cast<saturn::OutputClass>(idx));
+}
+
+JNIEXPORT jfloat JNICALL Java_com_saturn_player_NativeEngine_nativeGetAbCompDb(JNIEnv*, jobject) {
+    return gEngine ? gEngine->chain().loudnessMatcher().compensationGainDb() : 0.0f;
+}
+
+JNIEXPORT jfloat JNICALL Java_com_saturn_player_NativeEngine_nativeGetDetectedCliff(JNIEnv*, jobject) {
+    return gEngine ? gEngine->chain().crystal().detectedCliffFactor() : 0.0f;
+}
+
+JNIEXPORT jint JNICALL Java_com_saturn_player_NativeEngine_nativeGetEqPresetCount(JNIEnv*, jobject) {
+    return static_cast<jint>(saturn::getAllEqPresets10().size());
+}
+
+JNIEXPORT jstring JNICALL Java_com_saturn_player_NativeEngine_nativeGetEqPresetName(
+    JNIEnv* env, jobject, jint index) {
+    const auto& presets = saturn::getAllEqPresets10();
+    if (index < 0 || static_cast<size_t>(index) >= presets.size()) {
+        return env->NewStringUTF("Flat");
+    }
+    return env->NewStringUTF(presets[static_cast<size_t>(index)].name);
+}
+
+JNIEXPORT void JNICALL Java_com_saturn_player_NativeEngine_nativeApplyEqPreset(
+    JNIEnv*, jobject, jint index) {
+    if (!gEngine) return;
+    const auto& presets = saturn::getAllEqPresets10();
+    if (index < 0 || static_cast<size_t>(index) >= presets.size()) return;
+    const auto& pr = presets[static_cast<size_t>(index)];
+    auto& eq = gEngine->chain().eq();
+    eq.resetBandsFlat();
+    for (int i = 0; i < 10; ++i) {
+        const saturn::BiquadType type = (i == 0) ? saturn::BiquadType::LowShelf
+                                      : (i == 9) ? saturn::BiquadType::HighShelf
+                                                 : saturn::BiquadType::Peaking;
+        const float q = (type == saturn::BiquadType::Peaking) ? 1.414f : 0.707f;
+        eq.setBand(i, type, saturn::kDefaultEq10Freqs[static_cast<size_t>(i)],
+                   pr.gainsDb[static_cast<size_t>(i)], q, true);
+    }
 }
 
 }  // extern "C"

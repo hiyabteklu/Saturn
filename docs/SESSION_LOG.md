@@ -1,5 +1,12 @@
 # SESSION LOG (newest first, max 5 lines per entry, keep latest 15)
 
+## 2026-12-18 (session 5 — Batch S Signature Sound & Effect Modes)
+- Done: wired `SignatureTables`, `SaturnPowerDsp`, `SaturnSpatialSuiteDsp`, `SaturnCrystalDsp`, `ReverbDsp`, `AgcDsp`, `LoudnessMatcher`, Balance & Mono into `ParamStore` (77 params), `DspChain`, `CMakeLists.txt` (28 `.cpp`), and `jni_bridge.cpp` (40 JNIs); built `tools/render_wav.cpp` and `tests/signature_sound_test.cpp`; updated `NativeEngine.kt`, `Models.kt`, `PresetStore.kt` (28 EQ presets, 4 slots × 5/10/15/20/31 × X2 ±20 dB), `PlaybackService.kt` (7 `OutputClass`es), `PlayerViewModel.kt`, `SoundScreen.kt` (Signature front sub-tab + loudness-matched A/B + one-tap Signature), `MainActivity.kt`.
+- Fixed: added `<algorithm>` to `jni_bridge.cpp`; fixed `ReverbDsp::reset()` wet smoothing; tuned `SaturnSpatialSuiteDsp` ER taps to independent L/R wall arrivals with 7.5 kHz absorption so correlated mono signals externalize cleanly (`IACC mid < 0.90`).
+- Verified: `bash tests/run_all.sh` passes **16/16** (zero warnings, full Signature chain **4.98% realtime**); `render_wav` runs **3.22% realtime** with **-0.13 dB** A/B LUFS delta; Python audit passes (77/77 params, 40/40 JNIs, 28/28 `.cpp`, 15/15 XMLs, 28/28 EQ names, zero RT hazards/banned names).
+- Next: run GitHub Actions debug APK build (`build-apk.yml`), fix any Kotlin/Compose/Gradle compiler errors, and listening-test Signature presets on device.
+- Issues: Android SDK/NDK/Gradle absent in sandbox; Kotlin/Compose compilation and hardware audio listening remain unverified until CI/device.
+
 ## 2026-12-18 (session 4 — Batches C, D, E)
 - Done: added C++ WSOLA `TimeStretch` + `ringFillRatio` profiler + `time_stretch_test`/`gapless_test`; finished Batch C (`PresetStore`, `SaturnPlayer`, `PlaybackService`, `PlayerViewModel`, 3 JUnit tests); built Batch D Silver + Navy Glass Compose UI (`SaturnColors/Type/Theme`, custom `SaturnIcons`, `Glass`, `RotaryKnob`/`GlassSwitch`/`GlassSlider`/`TransportButtons`, `SpectrumView`/`MeterView`/`EqCurveView`, `ChainStrip`/`GlassNavBar`/`MiniPlayer`/`TrackRow`, all screens, adaptive icon + monochrome notification icon + 4×2 `RemoteViews` widget); added Batch E (`build_ffmpeg_android.sh`, `build-ffmpeg.yml`, `RELEASE.md`, `KNOWN_LIMITATIONS.md`, `README.md`).
 - Fixed: resized `NativeEngine.outputBuf` to `FloatArray(9)` and added `ringFillRatio` field; added `isSpecified` import in `Visualizers.kt`; used `rememberUpdatedState` in `RotaryKnob`; wired `@style/Theme.Saturn` and `@string/app_name` in manifest.
