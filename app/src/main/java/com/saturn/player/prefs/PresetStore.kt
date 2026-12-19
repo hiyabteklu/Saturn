@@ -666,7 +666,8 @@ class PresetStore(private val context: Context) {
             val root = JSONArray(raw)
             for (i in 0 until root.length()) {
                 val obj = root.optJSONObject(i) ?: continue
-                val id = obj.optString("id").ifBlank { continue }
+                val id = obj.optString("id")
+                if (id.isBlank()) continue
                 val name = obj.optString("name").ifBlank { "Custom" }
                 val params = mutableMapOf<String, Float>()
                 obj.optJSONObject("params")?.let { po ->
