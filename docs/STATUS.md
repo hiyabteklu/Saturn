@@ -1,46 +1,48 @@
 # STATUS (keep under ~60 lines; update every session)
 
 **Last updated:** 2026-12-19
-**Current phase:** **Batch U (Smooth, Fast, Alive, U1–U13) implemented** on top of Batches A–E, Batch S (Signature Sound), and Batch N (App Shell, Drawers, Settings, Icon & Splash). Host C++ tests pass 18/18; Android/Kotlin/Compose build and device checks pending CI.
+**Current phase:** **Batch U (Smooth, Fast, Alive, U1–U13) implemented** on top of Batches A–E, Batch S (Signature Sound), and Batch N (App Shell, Drawers, Settings, Icon & Splash). **Fix V1 (sound persistence + heavy default profile) pushed.** Host C++ tests pass; Android/Kotlin/Compose build and device checks pending CI.
 
 ## Next task (single)
-Push changes to `main`, run GitHub Actions (`build-apk.yml` -> `saturn-debug-apk`), fix any Gradle/Kotlin/Compose/NDK compile errors, then run the 10 device checks:
-1) scroll Library and Settings, no stutter; 2) favorite and heart toggle on/off and persist; 3) every switch flips back; 4) play to the end, press Play, restarts silently; 5) nav shows horizontal pill that glides; 6) mini player never shows text through it; 7) Saturn spins on play, eases on pause; 8) Tune Guard hint appears when stacking bass boosts; 9) first run shows 9 slides; 10) About reads clean and licences are intact.
+Push is done: run GitHub Actions (`build-apk.yml` -> `saturn-debug-apk`), fix any Gradle/Kotlin compile errors, then run device checks:
+V1) change EQ/bass/gain, force-stop the app, reopen: every value is still there; V2) clear app data, first launch sounds heavy and clean (no clipping/pumping) on phone speaker; V3) master effects OFF then ON keeps edits.
+Then the older 10 checks: 1) scroll Library and Settings, no stutter; 2) favorite and heart toggle on/off and persist; 3) every switch flips back; 4) play to the end, press Play, restarts silently; 5) nav shows horizontal pill that glides; 6) mini player never shows text through it; 7) Saturn spins on play, eases on pause; 8) Tune Guard hint appears when stacking bass boosts; 9) first run shows 9 slides; 10) About reads clean and licences are intact.
+
+## Fix V1 (2026-12-19)
+- **Cause of "settings reset":** only EQ slots + app settings were in DataStore. The 77 live DSP params and master gain were never saved, and the saved EQ slots were never pushed back into the engine at start (the engine always booted at C++ defaults).
+- **Fix:** `prefs/EngineStateStore.kt` (own DataStore `saturn_engine_state`) saves every persistable ParamId + user gain; `PlaybackService.restoreEngineState()` restores them, then pushes the active EQ slot. Saves are debounced 600 ms after any `setParam`/gain/preset/signature change, on pause and on destroy. Saving is blocked until restore finished (`stateRestored`).
+- **Restore order matters:** effect params first, `ENHANCEMENT_ENABLED` last (native `AudioEngine::setParam` re-seeds Signature defaults if master is touched before an effect param marks effects seeded).
+- **Heavy default (first run only):** Power "Wide Bass" 70, Z-Bass 65/harm 75, Sub Bass mix 0.38 (90→50 Hz), Crystal 45 + de-harsh 55, Clarity on, Dynamics 0.35 (+1 dB low), AGC 55, EQ slot 1 = Bass Booster with auto preamp ON, limiter -0.3 dB last, `HEAVY_GAIN = 1.0`.
+- Skipped on purpose (owned elsewhere): bit-perfect, replay-gain mode, crossfade, playback speed, EQ max range, output class, A/B bypass, convolver enable.
+- **Decision:** `EQ_PREAMP_DB` stays 0 with auto preamp on (not +12 dB) because full preamp plus bass boosts clips into the limiter. Gain 1.0 overrides the old 0.2 rule in AGENTS.md section 5 at the owner's request.
 
 ## Verified vs unverified
-- **VERIFIED (host `g++ -std=c++17 -O2 -Wall -Wextra -pthread`, `bash tests/run_all.sh`)**: **19/19 PASS** (incl. `eof_replay_test`, `effects_defaults_test`, and new `seek_and_load_race_test` [half=439.5Hz, nearEnd=439.6Hz, switch=216.8Hz, transitions=0]; full Signature chain **4.40% realtime**, ABcomp `-0.43 dB`, bit-perfect diff `0.00e+00`, limiter ceiling honored).
-- **VERIFIED (static audit)**:
-  - **77/77** `ParamId` ordinal parity (`SATURN_PARAM_LIST(X)` in `engine/ParamStore.h` vs `NativeEngine.kt`, 0 mismatches); **41/41** JNI symbols matched.
-  - **17** res XML + `AndroidManifest.xml` parse cleanly; **41** Kotlin files balanced `{}`/`()`; **56** `SaturnIcons` defined (0 missing refs); all `CMakeLists.txt` `.cpp` sources exist; exactly **1** `OnboardingScreen` definition; zero forbidden Compose 1.7 APIs (`beyondViewportPageCount`, `animateItem(`, `material.icons.Icons`); `4×2` widget spec confirmed in `res/xml/saturn_widget_info.xml`.
-  - Root brand PNGs (`saturn_planet.png`, `ic_launcher_foreground.png`, `ic_launcher_monochrome.png`) + fallback vectors + adaptive icons intact.
-- **UNVERIFIED (no Android SDK/NDK/Gradle in sandbox)**: Kotlin/Compose/Room(`kapt`)/Media3/Oboe/`core-splashscreen`/`mediandk`/`lifecycle-runtime-compose` compilation, `copyBrandAssets` Gradle task, `isShrinkResources = true` release build, JVM unit tests (`TuneGuardTest`, `ControlsLogicTest`, + existing 3), runtime animations/sliders/seek/track-switch/search-play on device, BT/MMAP latency, and device listening calibration.
+- **VERIFIED (host `g++`, `bash tests/run_all.sh`)**: 19/19 PASS before V1. V1 touched Kotlin only, no C++.
+- **UNVERIFIED (no Android SDK/NDK/Gradle in sandbox)**: V1 compile and device behaviour, plus everything listed as unverified for Batch U (Kotlin/Compose/Room/Media3/Oboe compile, runtime animations, BT/MMAP latency, listening calibration).
 
 ## Audio callback RT review checklist (`AudioEngine::onAudioReady`)
-- [x] No heap allocation (`new`, `malloc`, `std::vector` resize; `mAbPreBuf` preallocated in `prepare()`)
-- [x] No mutex/locks or blocking I/O
-- [x] No JNI calls or Android logging
-- [x] Lock-free SPSC ring buffer & atomic parameter reads with 10–30 ms smoothing
-- [x] Default gain `0.2f`, Lookahead Limiter always last, NaN/denormal guards
+- [x] No heap allocation, no locks, no JNI, no logging; lock-free SPSC ring buffer; atomic params with 10–30 ms smoothing
+- [x] Lookahead Limiter always last, NaN/denormal guards
 
 ## Phase checklist (summary; details in ROADMAP.md)
 - [~] P1–P4 Native foundation, decoders, core DSP, psychoacoustics + WSOLA `TimeStretch` (host-tested; device pending)
-- [~] **Batch S** Signature engines, `ReverbDsp`, `AgcDsp`, `LoudnessMatcher`, 4 EQ slots × 5/10/15/20/31 × X2 ±20 dB × 28 presets, Signature UI + loudness-matched A/B, `tools/render_wav.cpp` (host-tested; CI/device pending)
-- [~] **Batch N** `copyBrandAssets` + fallback vectors + adaptive/monochrome icons, `core-splashscreen` + animated `SplashScreen`, drawers, 5-tab nav/tablet rail, searchable 10-category `SettingsScreen` (written; CI/device pending)
-- [~] **Batch U** U1 speed/polling/shrinkResources, U2 favourite/reaction heart/toggle fixes, U3 EOF replay fix + retry, U4 shared `Motion.kt` + `Press.kt` + global `NoIndication`, U5 horizontal gliding capsule nav pill, U6 opaque-enough `MiniPlayer` + scrims/toast order, U7 pure-vector rotating `SaturnHero`, U8 virtualized/debounced `SettingsScreen`, U9 `TuneGuard` engine + amber pill, U10 first-ON master effects defaults, U11 9-slide `OnboardingScreen`, U12 rewritten `About` (written; host-tested; CI/device pending)
-- [~] P5 Media3 `PlaybackService`, Room/MediaStore, playlists/M3U, lyrics, presets, 4×2 widget (written; CI/device pending)
-- [~] P6 Release guide, optional FFmpeg scripts/CI template, `README.md`, `KNOWN_LIMITATIONS.md`
+- [~] Batch S Signature engines, ReverbDsp, AgcDsp, LoudnessMatcher, 4 EQ slots x 28 presets, Signature UI (host-tested; CI/device pending)
+- [~] Batch N icons, splash, drawers, 5-tab nav, searchable SettingsScreen (written; CI/device pending)
+- [~] Batch U U1–U12 (written; host-tested; CI/device pending)
+- [~] P5 Media3 `PlaybackService`, Room/MediaStore, playlists/M3U, lyrics, presets, 4x2 widget (written; CI/device pending)
+- [~] P6 Release guide, optional FFmpeg scripts/CI template, README, KNOWN_LIMITATIONS.md
 
 ## File map (key groups)
-- **Native C++ (`app/src/main/cpp/`)**: `CMakeLists.txt` (28 sources), `jni_bridge.cpp` (40 JNI funcs); `engine/` (`ParamStore.h/.cpp` [77 params], `AudioEngine`, `PlayerCore`, `AnalyzerTap`, `Transport`, `SpscRingBuffer.h`); `decode/`; `dsp/` (incl. `DspChain` [`requestReset`, `toggleMasterEffects`, `effectsSeeded`], `SignatureTables`, `SaturnPowerDsp`, `SaturnSpatialSuiteDsp`, `SaturnCrystalDsp`, `ReverbDsp`, `AgcDsp`, `LoudnessMatcher.h`).
-- **Tools / Tests**: `tools/render_wav.cpp`; `tests/run_all.sh` + 18 `*_test.cpp` (incl. `eof_replay_test.cpp`, `effects_defaults_test.cpp`); 5 JUnit tests under `app/src/test/` (incl. `TuneGuardTest.kt`, `ControlsLogicTest.kt`).
-- **Branding / Res**: root `saturn_planet.png`, `ic_launcher_foreground.png`, `ic_launcher_monochrome.png` (`copyBrandAssets`); fallback vectors; `res/mipmap-anydpi-v26/{ic_launcher,ic_launcher_round}.xml`; `res/xml/saturn_widget_info.xml` (4×2); `Theme.Saturn.Starting`.
-- **UI (`app/src/main/java/com/saturn/player/ui/`)**: `PlayerViewModel.kt`, `TuneGuard.kt` (plain-Kotlin rule engine + amber `GuardHint` pill), `theme/{...,Motion.kt}`, `icons/SaturnIcons.kt` (56 icons incl. `StarFilled`), `components/{Glass,Controls,Visualizers,Branding,Chrome,ShellComponents,Press.kt}`, `screens/{SplashScreen,OnboardingScreen.kt,HomeScreen,LibraryScreen,DetailScreens,NowPlayingScreen,SoundScreen,SettingsComponents,SettingsScreen,SecondaryScreens}.kt`, `MainActivity.kt`.
-- **Preview Server (AI Studio)**: `package.json`, `server.mjs`, `preview/index.html` (port 3000 companion; do not remove).
+- **Native C++ (`app/src/main/cpp/`)**: `CMakeLists.txt`, `jni_bridge.cpp`; `engine/` (`ParamStore.h/.cpp` [77 params], `AudioEngine`, `PlayerCore`, `AnalyzerTap`, `Transport`, `SpscRingBuffer.h`); `decode/`; `dsp/` (`DspChain`, `SignatureTables`, `SaturnPowerDsp`, `SaturnSpatialSuiteDsp`, `SaturnCrystalDsp`, `ReverbDsp`, `AgcDsp`, `LoudnessMatcher.h`).
+- **Kotlin**: `NativeEngine.kt`; `prefs/PresetStore.kt` (settings, presets, EQ slots, resume); `prefs/EngineStateStore.kt` (live DSP state + heavy defaults); `service/PlaybackService.kt` (engine owner, restore/save hooks).
+- **Tools / Tests**: `tools/render_wav.cpp`; `tests/run_all.sh` + `*_test.cpp`; JUnit tests under `app/src/test/`.
+- **UI (`app/src/main/java/com/saturn/player/ui/`)**: `PlayerViewModel.kt`, `TuneGuard.kt`, `theme/`, `icons/SaturnIcons.kt`, `components/`, `screens/`, `MainActivity.kt`.
+- **Preview Server (AI Studio)**: `package.json`, `server.mjs`, `preview/index.html` (do not remove).
 
 ## Known issues & decisions
-- Release signing in `app/build.gradle.kts` uses debug signing placeholder until GitHub Secrets keystore is wired.
-- `FfmpegDecoder` is stubbed unless built with `-DSATURN_FFMPEG=ON` and libs from `scripts/build_ffmpeg_android.sh`.
-- **Effects defaults (U10):** Turning the master effects switch ON for the first time seeds the Signature default profile (Power/Spatial/Crystal on, room/convolver off, AGC on, A/B loudness match on, limiter on, EQ on, keeping `OutputGain` at `0.2f`). Subsequent OFF→ON toggles restore the user's edits.
-- Reaction hearts are persisted in DataStore (`PresetStore`) to keep the Room v1 schema unchanged; `effectsDefaultsSeeded` is persisted in both C++ `DspChain` and DataStore.
-- `.git` is absent in this sandbox, so commits/pushes must be made by the owner from their environment.
-- Wi-Fi transfer server & playlist auto-backup UI settings are persisted; embedded `ServerSocket` service runner and `DsdDecoder`/`PitchShiftDsp` remain follow-ups for Batch C/C2 if desired.
+- Release signing uses debug placeholder until GitHub Secrets keystore is wired.
+- `FfmpegDecoder` stubbed unless built with `-DSATURN_FFMPEG=ON`.
+- **Effects defaults (U10):** first master-ON seeds the Signature profile natively; V1 sets effect params before the master switch so restored values are never re-seeded.
+- Auto output preset (`autoOutputPreset`, default true) re-applies a built-in preset when headphones or Bluetooth connect, which overrides tuning. Turn it off in Settings if the sound should stay the same on every output.
+- Reaction hearts persist in DataStore (`PresetStore`); `effectsDefaultsSeeded` persisted in C++ `DspChain` and DataStore.
+- `.git` is absent in the AI Studio sandbox; commits are pushed through the GitHub connector.
