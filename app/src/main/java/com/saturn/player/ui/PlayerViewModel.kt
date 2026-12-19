@@ -559,7 +559,84 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     // DSP & Presets
     fun setParam(param: ParamId, value: Float) {
         service?.setParam(param, value)
-        refreshDspSnapshot()
+        if (param == ParamId.ENHANCEMENT_ENABLED || param == ParamId.OUTPUT_CLASS || param == ParamId.POWER_MODE || param == ParamId.CRYSTAL_MODE) {
+            refreshDspSnapshot()
+        } else {
+            patchDspSnapshot(param, value)
+        }
+    }
+
+    private fun patchDspSnapshot(param: ParamId, value: Float) {
+        val b = value >= 0.5f
+        val cur = _dspParams.value
+        _dspParams.value = when (param) {
+            ParamId.BIT_PERFECT_MODE -> cur.copy(bitPerfect = b)
+            ParamId.CLARITY_ENABLED -> cur.copy(clarityEnabled = b)
+            ParamId.CLARITY_PROCESS -> cur.copy(clarityProcess = value)
+            ParamId.CLARITY_AMOUNT -> cur.copy(clarityAmount = value)
+            ParamId.CLARITY_LOW_DELAY_MS -> cur.copy(clarityLowDelayMs = value)
+            ParamId.SUB_BASS_ENABLED -> cur.copy(subBassEnabled = b)
+            ParamId.SUB_BASS_MIX -> cur.copy(subBassMix = value)
+            ParamId.SUB_BASS_INPUT_HZ -> cur.copy(subBassInputHz = value)
+            ParamId.SUB_BASS_OUTPUT_HZ -> cur.copy(subBassOutputHz = value)
+            ParamId.SPATIAL_ENABLED -> cur.copy(spatialEnabled = b)
+            ParamId.SPATIAL_WIDTH -> cur.copy(spatialWidth = value)
+            ParamId.SPATIAL_CROSSFEED -> cur.copy(spatialCrossfeed = value)
+            ParamId.SPATIAL_DISTANCE -> cur.copy(spatialDistance = value)
+            ParamId.EQ_ENABLED -> cur.copy(eqEnabled = b)
+            ParamId.EQ_PREAMP_DB -> cur.copy(eqPreampDb = value)
+            ParamId.EQ_AUTO_PREAMP -> cur.copy(eqAutoPreamp = b)
+            ParamId.DYNAMICS_ENABLED -> cur.copy(dynamicsEnabled = b)
+            ParamId.DYNAMICS_AMOUNT -> cur.copy(dynamicsAmount = value)
+            ParamId.DYNAMICS_LOW_DB -> cur.copy(dynamicsLowDb = value)
+            ParamId.DYNAMICS_MID_DB -> cur.copy(dynamicsMidDb = value)
+            ParamId.DYNAMICS_HIGH_DB -> cur.copy(dynamicsHighDb = value)
+            ParamId.DYNAMICS_SPEED -> cur.copy(dynamicsSpeed = value)
+            ParamId.DYNAMICS_SOLO -> cur.copy(dynamicsSolo = value.toInt())
+            ParamId.CONVOLVER_ENABLED -> cur.copy(convolverEnabled = b)
+            ParamId.CONVOLVER_WET -> cur.copy(convolverWet = value)
+            ParamId.CONVOLVER_PRE_DELAY_MS -> cur.copy(convolverPreDelayMs = value)
+            ParamId.LIMITER_ENABLED -> cur.copy(limiterEnabled = b)
+            ParamId.LIMITER_CEILING_DB -> cur.copy(limiterCeilingDb = value)
+            ParamId.LIMITER_RELEASE_MS -> cur.copy(limiterReleaseMs = value)
+            ParamId.AB_BYPASS_SIGNATURE -> cur.copy(abBypassSignature = b)
+            ParamId.AB_LOUDNESS_MATCH -> cur.copy(abLoudnessMatch = b)
+            ParamId.POWER_ENABLED -> cur.copy(powerEnabled = b)
+            ParamId.POWER_AMOUNT -> cur.copy(powerAmount = value)
+            ParamId.POWER_CONTOUR -> cur.copy(powerContour = value)
+            ParamId.POWER_DYNAMICS -> cur.copy(powerDynamics = value)
+            ParamId.POWER_WARMTH -> cur.copy(powerWarmth = value)
+            ParamId.POWER_WIDTH -> cur.copy(powerWidth = value)
+            ParamId.POWER_PRESENCE_DB -> cur.copy(powerPresenceDb = value)
+            ParamId.POWER_BASS_DB -> cur.copy(powerBassDb = value)
+            ParamId.SPATIAL_SUITE_ENABLED -> cur.copy(spatialSuiteEnabled = b)
+            ParamId.SURROUND_VARIANT -> cur.copy(surroundVariant = value.toInt())
+            ParamId.SURROUND_DISTANCE -> cur.copy(surroundDistance = value)
+            ParamId.SURROUND_ROOM -> cur.copy(surroundRoom = value)
+            ParamId.Z_BASS -> cur.copy(zBass = value)
+            ParamId.Z_BASS_CUTOFF_HZ -> cur.copy(zBassCutoffHz = value)
+            ParamId.Z_BASS_HARM_BAL -> cur.copy(zBassHarmBal = value)
+            ParamId.Z_TREBLE -> cur.copy(zTreble = value)
+            ParamId.Z_TREBLE_GUARD -> cur.copy(zTrebleGuard = value)
+            ParamId.Z_SURROUND -> cur.copy(zSurround = value)
+            ParamId.Z_BOOST -> cur.copy(zBoost = value)
+            ParamId.CRYSTAL_ENABLED -> cur.copy(crystalEnabled = b)
+            ParamId.CRYSTAL_AMOUNT -> cur.copy(crystalAmount = value)
+            ParamId.CRYSTAL_ATTACK -> cur.copy(crystalAttack = value)
+            ParamId.CRYSTAL_SUSTAIN -> cur.copy(crystalSustain = value)
+            ParamId.CRYSTAL_AIR -> cur.copy(crystalAir = value)
+            ParamId.CRYSTAL_EXTENSION -> cur.copy(crystalExtension = value)
+            ParamId.CRYSTAL_DEHARSH -> cur.copy(crystalDeharsh = value)
+            ParamId.REVERB_ENABLED -> cur.copy(reverbEnabled = b)
+            ParamId.REVERB_MODE -> cur.copy(reverbMode = value.toInt())
+            ParamId.REVERB_LEVEL -> cur.copy(reverbLevel = value)
+            ParamId.REVERB_DEPTH -> cur.copy(reverbDepth = value)
+            ParamId.AGC_ENABLED -> cur.copy(agcEnabled = b)
+            ParamId.AGC_DEPTH -> cur.copy(agcDepth = value)
+            ParamId.BALANCE -> cur.copy(balance = value)
+            ParamId.MONO_OUTPUT -> cur.copy(monoOutput = b)
+            else -> cur
+        }
     }
 
     fun setEqBand(index: Int, freqHz: Float, gainDb: Float, q: Float) {

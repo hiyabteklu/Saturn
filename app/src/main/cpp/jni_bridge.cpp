@@ -100,6 +100,10 @@ JNIEXPORT jboolean JNICALL Java_com_saturn_player_NativeEngine_nativePreloadNext
     return ok ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT void JNICALL Java_com_saturn_player_NativeEngine_nativeClearNextTrack(JNIEnv*, jobject) {
+    if (gEngine) gEngine->clearNextTrack();
+}
+
 JNIEXPORT void JNICALL Java_com_saturn_player_NativeEngine_nativePlay(JNIEnv*, jobject) {
     if (gEngine) gEngine->playTrack();
 }

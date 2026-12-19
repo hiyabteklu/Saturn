@@ -363,7 +363,7 @@ int MediaCodecDecoder::read(float* outStereo, int maxFrames) {
 
         if (mOutputEos) break;
         if (!pumpCodec()) {
-            if (++emptySpins > 32) break;
+            if (++emptySpins > 64) break;
         } else {
             emptySpins = 0;
         }

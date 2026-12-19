@@ -62,6 +62,7 @@ public:
 
     virtual const TrackInfo& info() const = 0;
     virtual bool isOpen() const = 0;
+    virtual bool atEof() const { return true; }
     virtual void close() = 0;
 };
 

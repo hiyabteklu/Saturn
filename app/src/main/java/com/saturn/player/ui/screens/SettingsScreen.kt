@@ -810,9 +810,9 @@ private fun SettingsCategoryPage(
                                     highlighted = hi("Resume")
                                 )
                                 SettingSwitch("Manual crossfade", "Crossfade on next / previous skips", settings.manualCrossfadeEnabled, { v -> onUpdateSettings { it.copy(manualCrossfadeEnabled = v) } }, hi("Manual crossfade"))
-                                SettingSlider("Crossfade time", "Long-press to reset", settings.crossfadeSeconds, 0f..12f, 0f, String.format(Locale.US, "%.1f s", settings.crossfadeSeconds), { s -> onUpdateSettings { it.copy(crossfadeSeconds = s) } }, hi("Crossfade time"))
+                                SettingSlider("Crossfade time", "Long-press title to reset", settings.crossfadeSeconds, 0f..12f, 0f, String.format(Locale.US, "%.1f s", settings.crossfadeSeconds), {}, hi("Crossfade time"), formatLabel = { String.format(Locale.US, "%.1f s", it) }, onValueCommit = { s -> onUpdateSettings { it.copy(crossfadeSeconds = s) } })
                                 SettingSwitch("Gapless playback", "Seamless album transitions", settings.gaplessEnabled, { v -> onUpdateSettings { it.copy(gaplessEnabled = v) } }, hi("Gapless"))
-                                SettingSlider("Gap time", "Silence between tracks when gapless is off", settings.gapSeconds, 0f..10f, 0f, String.format(Locale.US, "%.1f s", settings.gapSeconds), { s -> onUpdateSettings { it.copy(gapSeconds = s) } }, hi("Gap time"))
+                                SettingSlider("Gap time", "Silence between tracks when gapless is off", settings.gapSeconds, 0f..10f, 0f, String.format(Locale.US, "%.1f s", settings.gapSeconds), {}, hi("Gap time"), formatLabel = { String.format(Locale.US, "%.1f s", it) }, onValueCommit = { s -> onUpdateSettings { it.copy(gapSeconds = s) } })
 
                                 SettingSectionHeader("Gain & output")
                                 SettingChoice(
@@ -823,9 +823,9 @@ private fun SettingsCategoryPage(
                                     onSelectIndex = { i -> onUpdateSettings { it.copy(replayGainMode = i) } },
                                     highlighted = hi("ReplayGain mode")
                                 )
-                                SettingSlider("ReplayGain preamp", "Preamp trim before DSP", settings.replayGainPreampDb, -12f..12f, 0f, String.format(Locale.US, "%+.1f dB", settings.replayGainPreampDb), { v -> onUpdateSettings { it.copy(replayGainPreampDb = v) } }, hi("preamp"))
+                                SettingSlider("ReplayGain preamp", "Preamp trim before DSP", settings.replayGainPreampDb, -12f..12f, 0f, String.format(Locale.US, "%+.1f dB", settings.replayGainPreampDb), {}, hi("preamp"), formatLabel = { String.format(Locale.US, "%+.1f dB", it) }, onValueCommit = { v -> onUpdateSettings { it.copy(replayGainPreampDb = v) } })
                                 SettingSwitch("Pitch correction", "Use WSOLA when changing speed", settings.pitchCorrectionEnabled, { v -> onUpdateSettings { it.copy(pitchCorrectionEnabled = v) } }, hi("Pitch"))
-                                SettingSlider("Balance", "Left / Right constant-power", dsp.balance, -100f..100f, 0f, if (dsp.balance == 0f) "Center" else String.format(Locale.US, "%+.0f", dsp.balance), { v -> onSetParam(ParamId.BALANCE, v) }, hi("Balance"))
+                                SettingSlider("Balance", "Left / Right constant-power", dsp.balance, -100f..100f, 0f, if (dsp.balance == 0f) "Center" else String.format(Locale.US, "%+.0f", dsp.balance), { v -> onSetParam(ParamId.BALANCE, v) }, hi("Balance"), formatLabel = { if (kotlin.math.abs(it) < 0.5f) "Center" else String.format(Locale.US, "%+.0f", it) })
                                 SettingSwitch("Mono output", "Sum stereo cleanly to both channels", dsp.monoOutput, { v -> onSetParam(ParamId.MONO_OUTPUT, if (v) 1f else 0f) }, hi("Mono"))
 
                                 SettingSectionHeader("Controls")
@@ -866,8 +866,8 @@ private fun SettingsCategoryPage(
                                     highlighted = hi("DSD")
                                 )
                                 SettingSwitch("Bit-perfect mode", "Bypass enhancements when possible", settings.bitPerfectEnabled, { v -> onUpdateSettings { it.copy(bitPerfectEnabled = v) } }, hi("Bit-perfect"))
-                                SettingSlider("Limiter ceiling", "Final lookahead safety ceiling", dsp.limiterCeilingDb, -6f..-0.1f, -0.1f, String.format(Locale.US, "%.1f dB", dsp.limiterCeilingDb), { v -> onSetParam(ParamId.LIMITER_CEILING_DB, v) }, hi("ceiling"))
-                                SettingSlider("Safe start volume", "Initial engine gain to protect ears", settings.safeStartVolume, 0.05f..0.8f, 0.2f, "${(settings.safeStartVolume * 100).toInt()}%", { v -> onUpdateSettings { it.copy(safeStartVolume = v) } }, hi("Safe"))
+                                SettingSlider("Limiter ceiling", "Final lookahead safety ceiling", dsp.limiterCeilingDb, -6f..-0.1f, -0.1f, String.format(Locale.US, "%.1f dB", dsp.limiterCeilingDb), { v -> onSetParam(ParamId.LIMITER_CEILING_DB, v) }, hi("ceiling"), formatLabel = { String.format(Locale.US, "%.1f dB", it) })
+                                SettingSlider("Safe start volume", "Initial engine gain to protect ears", settings.safeStartVolume, 0.05f..0.8f, 0.2f, "${(settings.safeStartVolume * 100).toInt()}%", {}, hi("Safe"), formatLabel = { "${(it * 100).toInt()}%" }, onValueCommit = { v -> onUpdateSettings { it.copy(safeStartVolume = v) } })
 
                                 SettingSectionHeader("Route presets")
                                 SettingSwitch("Auto-switch output preset", "Swap preset when headphones/BT connect", settings.autoOutputPreset, { v -> onUpdateSettings { it.copy(autoOutputPreset = v) } }, hi("Auto-switch"))
@@ -953,7 +953,7 @@ private fun SettingsCategoryPage(
                                 SettingChoice("Double press", "Two quick presses", btnActions, settings.headsetDoublePress.coerceIn(0, 3), { i -> onUpdateSettings { it.copy(headsetDoublePress = i) } })
                                 SettingChoice("Triple press", "Three quick presses", btnActions, settings.headsetTriplePress.coerceIn(0, 3), { i -> onUpdateSettings { it.copy(headsetTriplePress = i) } })
                                 SettingSwitch("Shake gestures", "Control playback by shaking device", settings.shakeGestureEnabled, { v -> onUpdateSettings { it.copy(shakeGestureEnabled = v) } }, hi("Shake"))
-                                SettingSlider("Shake sensitivity", "Lower value requires stronger shake", settings.shakeSensitivity, 0.1f..1f, 0.5f, "${(settings.shakeSensitivity * 100).toInt()}%", { v -> onUpdateSettings { it.copy(shakeSensitivity = v) } })
+                                SettingSlider("Shake sensitivity", "Lower value requires stronger shake", settings.shakeSensitivity, 0.1f..1f, 0.5f, "${(settings.shakeSensitivity * 100).toInt()}%", {}, formatLabel = { "${(it * 100).toInt()}%" }, onValueCommit = { v -> onUpdateSettings { it.copy(shakeSensitivity = v) } })
                                 SettingChoice("Shake action", "Action triggered by shake", listOf("Play / Pause", "Next track", "Previous track"), settings.shakeAction.coerceIn(0, 2), { i -> onUpdateSettings { it.copy(shakeAction = i) } })
                             }
 
@@ -989,7 +989,7 @@ private fun SettingsCategoryPage(
                                     highlighted = hi("Spectrum")
                                 )
                                 SettingSwitch("Nav icon bass pulse", "Pulse center Saturn mark on low frequencies", settings.navBassPulseEnabled, { v -> onUpdateSettings { it.copy(navBassPulseEnabled = v) } }, hi("pulse"))
-                                SettingSlider("Font scale", "Adjust relative UI text size", settings.fontScale, 0.85f..1.25f, 1.0f, String.format(Locale.US, "%.0f%%", settings.fontScale * 100f), { v -> onUpdateSettings { it.copy(fontScale = v) } }, hi("Font scale"))
+                                SettingSlider("Font scale", "Adjust relative UI text size", settings.fontScale, 0.85f..1.25f, 1.0f, String.format(Locale.US, "%.0f%%", settings.fontScale * 100f), {}, hi("Font scale"), formatLabel = { String.format(Locale.US, "%.0f%%", it * 100f) }, onValueCommit = { v -> onUpdateSettings { it.copy(fontScale = v) } })
                                 SettingSwitch("Haptics", "Light ticks on toggles and detents", settings.hapticsEnabled, { v -> onUpdateSettings { it.copy(hapticsEnabled = v) } }, hi("Haptics"))
                                 SettingChoice(
                                     title = "Language",
@@ -1034,7 +1034,7 @@ private fun SettingsCategoryPage(
                                     onSelectIndex = { i -> onUpdateSettings { it.copy(widgetStyle = i) } },
                                     highlighted = hi("Widget style")
                                 )
-                                SettingSlider("Widget opacity", "Adjust widget background opacity", settings.widgetOpacity, 0.4f..1f, 0.92f, "${(settings.widgetOpacity * 100).toInt()}%", { v -> onUpdateSettings { it.copy(widgetOpacity = v) } }, hi("opacity"))
+                                SettingSlider("Widget opacity", "Adjust widget background opacity", settings.widgetOpacity, 0.4f..1f, 0.92f, "${(settings.widgetOpacity * 100).toInt()}%", {}, hi("opacity"), formatLabel = { "${(it * 100).toInt()}%" }, onValueCommit = { v -> onUpdateSettings { it.copy(widgetOpacity = v) } })
                             }
 
                             SettingsCategory.ADVANCED -> {

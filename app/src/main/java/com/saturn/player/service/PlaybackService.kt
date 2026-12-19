@@ -573,7 +573,10 @@ class PlaybackService : MediaSessionService() {
 
     fun seekToMs(posMs: Long) {
         if (!engineReady) return
-        NativeEngine.seek((posMs.coerceAtLeast(0L)) / 1000.0)
+        val durMs = (NativeEngine.transportState().durationSec * 1000.0).toLong()
+        val maxSeekMs = if (durMs > 1500L) durMs - 500L else durMs.coerceAtLeast(0L)
+        val targetMs = if (durMs > 0L) posMs.coerceIn(0L, maxSeekMs) else posMs.coerceAtLeast(0L)
+        NativeEngine.seek(targetMs / 1000.0)
         saturnPlayer.notifyStateChanged()
     }
 
@@ -930,11 +933,13 @@ class PlaybackService : MediaSessionService() {
         val ext = guessExt(uri).ifEmpty { track.mimeType.substringAfterLast('/', "") }
         return try {
             contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                NativeEngine.clearNextTrack()
+                preloadedForUri = null
                 val loaded = NativeEngine.loadTrackFd(pfd.fd, 0L, pfd.statSize, ext)
                 if (!loaded) return false
+                lastTrackTransitions = NativeEngine.transportState().trackTransitions
                 currentPlayingUri = track.uri
                 currentPlayingTrackId = track.id
-                preloadedForUri = null
                 abStartSec = -1.0
                 abEndSec = -1.0
                 _abLoopState.value = Pair(-1.0, -1.0)
@@ -955,8 +960,18 @@ class PlaybackService : MediaSessionService() {
     }
 
     private fun preloadNextIfEnabled() {
-        if (!engineReady || !currentSettings.gaplessEnabled) return
-        val next = queue.peekNextTrack() ?: return
+        if (!engineReady) return
+        if (!currentSettings.gaplessEnabled) {
+            NativeEngine.clearNextTrack()
+            preloadedForUri = null
+            return
+        }
+        val next = queue.peekNextTrack()
+        if (next == null) {
+            NativeEngine.clearNextTrack()
+            preloadedForUri = null
+            return
+        }
         if (next.uri == preloadedForUri) return
         try {
             val uri = Uri.parse(next.uri)

@@ -84,7 +84,9 @@ fun RotaryKnob(
     val haptics = LocalHapticFeedback.current
     val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(1e-5f)
     val targetNorm = ((value - valueRange.start) / span).coerceIn(0f, 1f)
-    val animNorm by animateFloatAsState(
+    var dragging by remember { mutableStateOf(false) }
+    var liveNorm by remember { mutableFloatStateOf(targetNorm) }
+    val springNorm by animateFloatAsState(
         targetValue = targetNorm,
         animationSpec = if (SaturnTheme.reduceMotion) tween(0) else spring(
             dampingRatio = 0.85f,
@@ -92,6 +94,7 @@ fun RotaryKnob(
         ),
         label = "knob_norm"
     )
+    val animNorm = if (dragging) liveNorm else springNorm
     val currentVal by rememberUpdatedState(value)
     val currentOnChange by rememberUpdatedState(onValueChange)
     var fineMode by remember { mutableStateOf(false) }
@@ -128,9 +131,19 @@ fun RotaryKnob(
                     if (!enabled) return@pointerInput
                     var dragNorm = ((currentVal - valueRange.start) / span).coerceIn(0f, 1f)
                     detectDragGestures(
-                        onDragStart = { dragNorm = ((currentVal - valueRange.start) / span).coerceIn(0f, 1f) },
-                        onDragEnd = { fineMode = false },
-                        onDragCancel = { fineMode = false },
+                        onDragStart = {
+                            dragging = true
+                            dragNorm = ((currentVal - valueRange.start) / span).coerceIn(0f, 1f)
+                            liveNorm = dragNorm
+                        },
+                        onDragEnd = {
+                            dragging = false
+                            fineMode = false
+                        },
+                        onDragCancel = {
+                            dragging = false
+                            fineMode = false
+                        },
                         onDrag = { change, dragAmount ->
                             change.consume()
                             val sens = if (fineMode) 0.0007f else 0.0045f
@@ -143,6 +156,7 @@ fun RotaryKnob(
                                 haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }
                             lastDetentBucket = snapped
+                            liveNorm = snapped
                             currentOnChange((valueRange.start + snapped * span).coerceIn(valueRange))
                         }
                     )
@@ -326,26 +340,18 @@ fun GlassSlider(
 ) {
     val palette = SaturnTheme.palette
     val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(1e-5f)
-    val norm = ((value - valueRange.start) / span).coerceIn(0f, 1f)
     var dragging by remember { mutableStateOf(false) }
+    var localValue by remember { mutableFloatStateOf(value) }
+    val displayValue = if (dragging) localValue else value
+    val norm = ((displayValue - valueRange.start) / span).coerceIn(0f, 1f)
     val currentOnChange by rememberUpdatedState(onValueChange)
     val currentOnFinish by rememberUpdatedState(onValueChangeFinished)
 
-    Column(modifier = modifier.semantics { this.contentDescription = contentDescription }) {
-        if (dragging && bubbleText != null) {
-            Box(
-                modifier = Modifier
-                    .padding(bottom = 6.dp)
-                    .glass(cornerRadius = 10.dp, selected = true)
-                    .padding(horizontal = 10.dp, vertical = 4.dp)
-            ) {
-                Text(
-                    text = bubbleText(value),
-                    style = SaturnType.NumeralSmall,
-                    color = palette.textPrimary
-                )
-            }
-        }
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .semantics { this.contentDescription = contentDescription }
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxWidth()
@@ -353,22 +359,35 @@ fun GlassSlider(
                 .pointerInput(valueRange) {
                     detectTapGestures { offset ->
                         val frac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
-                        currentOnChange(valueRange.start + frac * span)
+                        val v = valueRange.start + frac * span
+                        localValue = v
+                        currentOnChange(v)
                         currentOnFinish?.invoke()
                     }
                 }
                 .pointerInput(valueRange) {
                     detectDragGestures(
-                        onDragStart = { dragging = true },
+                        onDragStart = { offset ->
+                            dragging = true
+                            val frac = (offset.x / size.width.toFloat()).coerceIn(0f, 1f)
+                            val v = valueRange.start + frac * span
+                            localValue = v
+                            currentOnChange(v)
+                        },
                         onDragEnd = {
                             dragging = false
                             currentOnFinish?.invoke()
                         },
-                        onDragCancel = { dragging = false },
+                        onDragCancel = {
+                            dragging = false
+                            currentOnFinish?.invoke()
+                        },
                         onDrag = { change, _ ->
                             change.consume()
                             val frac = (change.position.x / size.width.toFloat()).coerceIn(0f, 1f)
-                            currentOnChange(valueRange.start + frac * span)
+                            val v = valueRange.start + frac * span
+                            localValue = v
+                            currentOnChange(v)
                         }
                     )
                 },
@@ -408,6 +427,21 @@ fun GlassSlider(
                     ),
                     radius = 7.dp.toPx(),
                     center = Offset(thumbX, trackY)
+                )
+            }
+        }
+        if (dragging && bubbleText != null) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .offset(y = (-28).dp)
+                    .glass(cornerRadius = 10.dp, selected = true)
+                    .padding(horizontal = 10.dp, vertical = 4.dp)
+            ) {
+                Text(
+                    text = bubbleText(displayValue),
+                    style = SaturnType.NumeralSmall,
+                    color = palette.textPrimary
                 )
             }
         }

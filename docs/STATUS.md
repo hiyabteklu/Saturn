@@ -8,12 +8,12 @@ Push changes to `main`, run GitHub Actions (`build-apk.yml` -> `saturn-debug-apk
 1) scroll Library and Settings, no stutter; 2) favorite and heart toggle on/off and persist; 3) every switch flips back; 4) play to the end, press Play, restarts silently; 5) nav shows horizontal pill that glides; 6) mini player never shows text through it; 7) Saturn spins on play, eases on pause; 8) Tune Guard hint appears when stacking bass boosts; 9) first run shows 9 slides; 10) About reads clean and licences are intact.
 
 ## Verified vs unverified
-- **VERIFIED (host `g++ -std=c++17 -O2 -Wall -Wextra -pthread`, `bash tests/run_all.sh`)**: **18/18 PASS** (incl. new `eof_replay_test` [replayed 4096 samples bit-identically] and `effects_defaults_test`; full Signature chain **4.45% realtime**, ABcomp `-0.43 dB`, bit-perfect diff `0.00e+00`, limiter ceiling honored).
+- **VERIFIED (host `g++ -std=c++17 -O2 -Wall -Wextra -pthread`, `bash tests/run_all.sh`)**: **19/19 PASS** (incl. `eof_replay_test`, `effects_defaults_test`, and new `seek_and_load_race_test` [half=439.5Hz, nearEnd=439.6Hz, switch=216.8Hz, transitions=0]; full Signature chain **4.40% realtime**, ABcomp `-0.43 dB`, bit-perfect diff `0.00e+00`, limiter ceiling honored).
 - **VERIFIED (static audit)**:
-  - **77/77** `ParamId` ordinal parity (`SATURN_PARAM_LIST(X)` in `engine/ParamStore.h` vs `NativeEngine.kt`, 0 mismatches).
+  - **77/77** `ParamId` ordinal parity (`SATURN_PARAM_LIST(X)` in `engine/ParamStore.h` vs `NativeEngine.kt`, 0 mismatches); **41/41** JNI symbols matched.
   - **17** res XML + `AndroidManifest.xml` parse cleanly; **41** Kotlin files balanced `{}`/`()`; **56** `SaturnIcons` defined (0 missing refs); all `CMakeLists.txt` `.cpp` sources exist; exactly **1** `OnboardingScreen` definition; zero forbidden Compose 1.7 APIs (`beyondViewportPageCount`, `animateItem(`, `material.icons.Icons`); `4×2` widget spec confirmed in `res/xml/saturn_widget_info.xml`.
   - Root brand PNGs (`saturn_planet.png`, `ic_launcher_foreground.png`, `ic_launcher_monochrome.png`) + fallback vectors + adaptive icons intact.
-- **UNVERIFIED (no Android SDK/NDK/Gradle in sandbox)**: Kotlin/Compose/Room(`kapt`)/Media3/Oboe/`core-splashscreen`/`mediandk`/`lifecycle-runtime-compose` compilation, `copyBrandAssets` Gradle task, `isShrinkResources = true` release build, JVM unit tests (`TuneGuardTest`, `ControlsLogicTest`, + existing 3), runtime animations/press feel/pill glide/vector Saturn hero/Tune Guard UX/onboarding/About rendering, BT/MMAP latency, and device listening calibration.
+- **UNVERIFIED (no Android SDK/NDK/Gradle in sandbox)**: Kotlin/Compose/Room(`kapt`)/Media3/Oboe/`core-splashscreen`/`mediandk`/`lifecycle-runtime-compose` compilation, `copyBrandAssets` Gradle task, `isShrinkResources = true` release build, JVM unit tests (`TuneGuardTest`, `ControlsLogicTest`, + existing 3), runtime animations/sliders/seek/track-switch/search-play on device, BT/MMAP latency, and device listening calibration.
 
 ## Audio callback RT review checklist (`AudioEngine::onAudioReady`)
 - [x] No heap allocation (`new`, `malloc`, `std::vector` resize; `mAbPreBuf` preallocated in `prepare()`)

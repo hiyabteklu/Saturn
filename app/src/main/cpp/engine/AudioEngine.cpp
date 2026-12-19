@@ -189,6 +189,10 @@ bool AudioEngine::preloadNextFd(int fd, int64_t offset, int64_t length, bool tak
     return mPlayer.preloadNextFd(fd, offset, length, takeOwnership, hintExt);
 }
 
+void AudioEngine::clearNextTrack() {
+    mPlayer.clearNextTrack();
+}
+
 void AudioEngine::playTrack() {
     setSource(Source::Player);
     if (mPlayer.isEndOfTrackReached()) {

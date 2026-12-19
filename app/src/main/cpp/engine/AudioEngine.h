@@ -52,6 +52,7 @@ public:
                      const std::string& hintExt = "");
     bool preloadNextFd(int fd, int64_t offset, int64_t length, bool takeOwnership,
                        const std::string& hintExt = "");
+    void clearNextTrack();
     void playTrack();
     void pauseTrack();
     void stopTrack();

@@ -131,26 +131,38 @@ fun SettingSlider(
     defaultValue: Float,
     valueLabel: String,
     onValueChange: (Float) -> Unit,
-    highlighted: Boolean = false
+    highlighted: Boolean = false,
+    formatLabel: ((Float) -> String)? = null,
+    onValueCommit: ((Float) -> Unit)? = null
 ) {
     val palette = SaturnTheme.palette
     val shape = RoundedCornerShape(14.dp)
+    var dragging by androidx.compose.runtime.remember { mutableStateOf(false) }
+    var draftValue by androidx.compose.runtime.remember { androidx.compose.runtime.mutableFloatStateOf(value) }
+    val displayValue = if (dragging) draftValue else value
+    val displayLabel = if (dragging && formatLabel != null) formatLabel(draftValue) else valueLabel
+
     SettingRowFrame(highlighted = highlighted) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 56.dp)
-                .saturnCombinedClickable(
-                    shape = shape,
-                    onClick = {},
-                    onLongClick = { onValueChange(defaultValue) }
-                )
                 .padding(horizontal = 4.dp, vertical = 4.dp)
-                .semantics { contentDescription = "$title, $valueLabel. Long press to reset." },
+                .semantics { contentDescription = "$title, $displayLabel. Long press title to reset." },
             verticalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             Row(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .saturnCombinedClickable(
+                        shape = shape,
+                        onClick = {},
+                        onLongClick = {
+                            draftValue = defaultValue
+                            onValueChange(defaultValue)
+                            onValueCommit?.invoke(defaultValue)
+                        }
+                    ),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -158,12 +170,21 @@ fun SettingSlider(
                     Text(title, fontSize = 15.sp, fontWeight = FontWeight.Medium, color = palette.textPrimary)
                     Text(subtitle, fontSize = 12.sp, lineHeight = 16.sp, color = palette.textTertiary)
                 }
-                Text(valueLabel, style = SaturnType.NumeralSmall, color = palette.textSecondary)
+                Text(displayLabel, style = SaturnType.NumeralSmall, color = palette.textSecondary)
             }
             GlassSlider(
-                value = value,
+                value = displayValue,
                 valueRange = valueRange,
-                onValueChange = onValueChange,
+                onValueChange = { v ->
+                    dragging = true
+                    draftValue = v
+                    onValueChange(v)
+                },
+                onValueChangeFinished = {
+                    val committed = draftValue
+                    dragging = false
+                    onValueCommit?.invoke(committed)
+                },
                 contentDescription = title
             )
         }

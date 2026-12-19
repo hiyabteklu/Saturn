@@ -98,11 +98,14 @@ bool PlayerCore::loadTrackPath(const std::string& path) {
         dec = std::move(wav);
     }
 
+    mWaitingForDecoder.store(true, std::memory_order_release);
     std::lock_guard<std::mutex> lock(mMutex);
+    clearNextLocked();
     const double outSr = mOutputRate.load(std::memory_order_relaxed);
     mSlotA.decoder = std::move(dec);
     mSlotA.info = mSlotA.decoder->info();
     mSlotA.eof = false;
+    mSlotA.emptyReads = 0;
     mSlotA.resampler.prepare(static_cast<double>(mSlotA.info.sampleRate), outSr);
     mSlotA.totalOutFrames = mSlotA.info.sampleRate > 0
                                 ? static_cast<int64_t>(std::llround(
@@ -117,6 +120,8 @@ bool PlayerCore::loadTrackPath(const std::string& path) {
     mTransport.setDurationFrames(mSlotA.totalOutFrames);
     mTransport.setPositionFrames(0);
     mTransport.clearABLoop();
+    mPendingSeekFrame.store(-1, std::memory_order_release);
+    mCurrentEof.store(false, std::memory_order_release);
     mEndedFlag.store(false, std::memory_order_relaxed);
     mFlushRings.store(true, std::memory_order_release);
     mRingA.reset();
@@ -156,11 +161,14 @@ bool PlayerCore::loadTrackFd(int fd, int64_t offset, int64_t length, bool takeOw
     }
     if (!dec) return false;
 
+    mWaitingForDecoder.store(true, std::memory_order_release);
     std::lock_guard<std::mutex> lock(mMutex);
+    clearNextLocked();
     const double outSr = mOutputRate.load(std::memory_order_relaxed);
     mSlotA.decoder = std::move(dec);
     mSlotA.info = mSlotA.decoder->info();
     mSlotA.eof = false;
+    mSlotA.emptyReads = 0;
     mSlotA.resampler.prepare(static_cast<double>(mSlotA.info.sampleRate), outSr);
     mSlotA.totalOutFrames = mSlotA.info.sampleRate > 0
                                 ? static_cast<int64_t>(std::llround(
@@ -175,6 +183,8 @@ bool PlayerCore::loadTrackFd(int fd, int64_t offset, int64_t length, bool takeOw
     mTransport.setDurationFrames(mSlotA.totalOutFrames);
     mTransport.setPositionFrames(0);
     mTransport.clearABLoop();
+    mPendingSeekFrame.store(-1, std::memory_order_release);
+    mCurrentEof.store(false, std::memory_order_release);
     mEndedFlag.store(false, std::memory_order_relaxed);
     mFlushRings.store(true, std::memory_order_release);
     mRingA.reset();
@@ -243,18 +253,26 @@ bool PlayerCore::preloadNextFd(int fd, int64_t offset, int64_t length, bool take
     return true;
 }
 
-void PlayerCore::clearNextTrack() {
-    std::lock_guard<std::mutex> lock(mMutex);
+void PlayerCore::clearNextLocked() {
     mSlotB.decoder.reset();
     mSlotB.eof = false;
+    mSlotB.emptyReads = 0;
     mSlotB.totalOutFrames = 0;
     mNextDurationOut.store(0, std::memory_order_relaxed);
+    mNextRgGain.store(1.0f, std::memory_order_relaxed);
     mNextReady.store(false, std::memory_order_release);
+    mPromoteRequested.store(false, std::memory_order_release);
     mRingB.reset();
+}
+
+void PlayerCore::clearNextTrack() {
+    std::lock_guard<std::mutex> lock(mMutex);
+    clearNextLocked();
 }
 
 void PlayerCore::play() {
     if (mEndedFlag.exchange(false, std::memory_order_acq_rel)) {
+        mWaitingForDecoder.store(true, std::memory_order_release);
         mPendingSeekFrame.store(0, std::memory_order_release);
         mTransport.setPositionFrames(0);
         mFlushRings.store(true, std::memory_order_release);
@@ -275,7 +293,12 @@ void PlayerCore::stop() {
 void PlayerCore::seekFrames(int64_t frameIndex) {
     const int64_t dur = mCurrentDurationOut.load(std::memory_order_relaxed);
     const int64_t clamped = std::clamp<int64_t>(frameIndex, 0, dur > 0 ? dur : frameIndex);
+    // Gate audio rendering until decoderLoop finishes seeking & pre-rolling ring A,
+    // preventing stale ring data or premature jump/crossfade to slot B.
+    mWaitingForDecoder.store(true, std::memory_order_release);
+    mPromoteRequested.store(false, std::memory_order_release);
     mPendingSeekFrame.store(clamped, std::memory_order_release);
+    mCurrentEof.store(false, std::memory_order_release);
     mTransport.setPositionFrames(clamped);
     mFlushRings.store(true, std::memory_order_release);
     mEndedFlag.store(false, std::memory_order_relaxed);
@@ -318,6 +341,8 @@ void PlayerCore::applySeekLocked(int64_t targetDeviceFrame) {
     mSlotA.decoder->seek(fileFrame);
     mSlotA.resampler.reset();
     mSlotA.eof = false;
+    mSlotA.emptyReads = 0;
+    mCurrentEof.store(false, std::memory_order_release);
     mRingA.reset();
 }
 
@@ -334,9 +359,13 @@ bool PlayerCore::fillSlot(TrackSlot& slot, SpscRingBuffer<float>& ring,
 
     const int gotIn = slot.decoder->read(decodeBuf.data(), maxInFrames);
     if (gotIn <= 0) {
-        slot.eof = true;
-        return false;
+        if (slot.decoder->atEof() || ++slot.emptyReads > 40) {
+            slot.eof = true;
+            return false;
+        }
+        return true;
     }
+    slot.emptyReads = 0;
 
     if (slot.resampler.isBypassed()) {
         ring.push(decodeBuf.data(), static_cast<size_t>(gotIn) * 2);
@@ -366,7 +395,8 @@ void PlayerCore::decoderLoop() {
         {
             std::unique_lock<std::mutex> lock(mMutex);
 
-            if (mPromoteRequested.exchange(false, std::memory_order_acq_rel)) {
+            if (!mWaitingForDecoder.load(std::memory_order_acquire) &&
+                mPromoteRequested.exchange(false, std::memory_order_acq_rel)) {
                 mSlotA = std::move(mSlotB);
                 mSlotB = TrackSlot{};
                 mInfoSnapshot = mSlotA.info;
@@ -386,7 +416,14 @@ void PlayerCore::decoderLoop() {
             }
 
             if (fillSlot(mSlotA, mRingA, decodeBuf, resBuf)) didWork = true;
+            mCurrentEof.store(mSlotA.eof, std::memory_order_release);
             if (fillSlot(mSlotB, mRingB, decodeBuf, resBuf)) didWork = true;
+
+            if (mWaitingForDecoder.load(std::memory_order_acquire) &&
+                mPendingSeekFrame.load(std::memory_order_acquire) < 0 &&
+                (!mSlotA.decoder || mSlotA.eof || mRingA.available() >= 1024)) {
+                mWaitingForDecoder.store(false, std::memory_order_release);
+            }
 
             if (!didWork) {
                 mCv.wait_for(lock, std::chrono::milliseconds(5));
@@ -408,6 +445,12 @@ int PlayerCore::renderFrames(float* outStereo, int frames) {
         mCrossfading = false;
         mCrossfadePos = 0;
         mTimeStretch.reset();
+    }
+
+    // Never output stale audio, crossfade, promote next track, or trip EOF during load/seek pre-roll.
+    if (mWaitingForDecoder.load(std::memory_order_acquire)) {
+        std::memset(outStereo, 0, static_cast<size_t>(frames) * 2 * sizeof(float));
+        return frames;
     }
 
     mTimeStretch.setSpeed(mTransport.speed());
@@ -491,20 +534,23 @@ int PlayerCore::renderRawFrames(float* outStereo, int frames) {
         return fCount;
     }
 
-    // Gapless end-of-track switch when ring A empties
+    // Gapless end-of-track switch when ring A empties AT real track end (never mid-song/seek).
     if (gotA < needFloats) {
-        if (nextReady && mRingB.available() > 0) {
+        const bool atTrackEnd = mCurrentEof.load(std::memory_order_acquire) ||
+                                (dur > 0 && pos >= dur - frames);
+        if (atTrackEnd && nextReady && mRingB.available() > 0) {
             const size_t rem = needFloats - gotA;
             const size_t gotB = mRingB.pop(outStereo + gotA, rem);
             if (gotB < rem) {
                 std::memset(outStereo + gotA + gotB, 0, (rem - gotB) * sizeof(float));
             }
             mTransport.setPositionFrames(static_cast<int64_t>(gotB / 2));
+            mCurrentEof.store(false, std::memory_order_release);
             mPromoteRequested.store(true, std::memory_order_release);
             return frames;
         }
         std::memset(outStereo + gotA, 0, (needFloats - gotA) * sizeof(float));
-        if (dur > 0 && pos >= dur - frames) {
+        if (atTrackEnd && (mCurrentEof.load(std::memory_order_acquire) || (dur > 0 && pos >= dur - frames))) {
             mEndedFlag.store(true, std::memory_order_relaxed);
             mTransport.setState(PlaybackState::Stopped);
         } else {

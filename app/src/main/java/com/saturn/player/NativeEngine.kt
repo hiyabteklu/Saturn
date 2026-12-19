@@ -154,6 +154,7 @@ object NativeEngine {
         nativeLoadTrackFd(fd, offset, length, hintExt)
     fun preloadNextFd(fd: Int, offset: Long = 0L, length: Long = -1L, hintExt: String = ""): Boolean =
         nativePreloadNextFd(fd, offset, length, hintExt)
+    fun clearNextTrack() = nativeClearNextTrack()
     fun play() = nativePlay()
     fun pause() = nativePause()
     fun seek(seconds: Double) = nativeSeek(seconds)
@@ -236,6 +237,7 @@ object NativeEngine {
     private external fun nativeLoadTrackPath(path: String): Boolean
     private external fun nativeLoadTrackFd(fd: Int, offset: Long, length: Long, hintExt: String): Boolean
     private external fun nativePreloadNextFd(fd: Int, offset: Long, length: Long, hintExt: String): Boolean
+    private external fun nativeClearNextTrack()
     private external fun nativePlay()
     private external fun nativePause()
     private external fun nativeSeek(seconds: Double)

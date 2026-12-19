@@ -36,5 +36,6 @@ run_test signature_sound_test tests/signature_sound_test.cpp $DSP_CORE $DEC_CORE
 run_test chain_test tests/chain_test.cpp $DSP_CORE $DEC_CORE $ENG_CORE
 run_test eof_replay_test tests/eof_replay_test.cpp $DEC_CORE $ENG_CORE app/src/main/cpp/dsp/TimeStretch.cpp app/src/main/cpp/dsp/Fft.cpp
 run_test effects_defaults_test tests/effects_defaults_test.cpp $DSP_CORE $DEC_CORE $ENG_CORE
+run_test seek_and_load_race_test tests/seek_and_load_race_test.cpp $DEC_CORE $ENG_CORE app/src/main/cpp/dsp/TimeStretch.cpp app/src/main/cpp/dsp/Fft.cpp
 
 echo "ALL SATURN HOST TESTS PASSED"

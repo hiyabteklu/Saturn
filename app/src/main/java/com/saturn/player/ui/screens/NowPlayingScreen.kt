@@ -111,10 +111,20 @@ fun NowPlayingScreen(
     var sheetTab by remember { mutableIntStateOf(0) } // 0=Queue, 1=Lyrics, 2=Quick Sound
     var seeking by remember { mutableStateOf(false) }
     var seekFraction by remember { mutableFloatStateOf(0f) }
+    var pendingSeekSec by remember { mutableStateOf<Double?>(null) }
 
     val durSec = telemetry.durationSec.coerceAtLeast(0.0)
     val posSec = telemetry.positionSec.coerceIn(0.0, if (durSec > 0.0) durSec else telemetry.positionSec.coerceAtLeast(0.0))
-    val displayFrac = if (seeking) seekFraction else if (durSec > 0.01) (posSec / durSec).toFloat().coerceIn(0f, 1f) else 0f
+    LaunchedEffect(posSec, pendingSeekSec) {
+        val target = pendingSeekSec ?: return@LaunchedEffect
+        if (kotlin.math.abs(posSec - target) < 0.75) pendingSeekSec = null
+    }
+    LaunchedEffect(track?.id) {
+        seeking = false
+        pendingSeekSec = null
+    }
+    val effectivePosSec = pendingSeekSec ?: posSec
+    val displayFrac = if (seeking) seekFraction else if (durSec > 0.01) (effectivePosSec / durSec).toFloat().coerceIn(0f, 1f) else 0f
 
     Column(
         modifier = Modifier
@@ -303,7 +313,11 @@ fun NowPlayingScreen(
                 seekFraction = it
             },
             onValueChangeFinished = {
-                if (durSec > 0.01) onSeekMs((seekFraction * durSec * 1000.0).toLong())
+                if (durSec > 0.01) {
+                    val targetSec = (seekFraction * durSec).coerceIn(0.0, if (durSec > 1.5) durSec - 0.5 else durSec)
+                    pendingSeekSec = targetSec
+                    onSeekMs((targetSec * 1000.0).toLong())
+                }
                 seeking = false
             },
             bubbleText = { f -> formatSec(f * durSec) },
@@ -311,7 +325,7 @@ fun NowPlayingScreen(
         )
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
             Text(
-                text = formatSec(if (seeking) seekFraction * durSec else posSec),
+                text = formatSec(if (seeking) seekFraction * durSec else effectivePosSec),
                 style = SaturnType.NumeralSmall,
                 color = palette.textSecondary
             )

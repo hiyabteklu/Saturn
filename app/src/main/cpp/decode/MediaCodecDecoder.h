@@ -27,6 +27,13 @@ public:
 
     const TrackInfo& info() const override { return mInfo; }
     bool isOpen() const override { return mOpen; }
+    bool atEof() const override {
+#ifdef __ANDROID__
+        return mOutputEos;
+#else
+        return true;
+#endif
+    }
     void close() override;
 
 private:

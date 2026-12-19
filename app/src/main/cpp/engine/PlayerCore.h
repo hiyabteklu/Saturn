@@ -73,6 +73,7 @@ private:
         TrackInfo info;
         float replayGainLin = 1.0f;
         bool eof = false;
+        int emptyReads = 0;
         int64_t totalOutFrames = 0;  // at device sample rate
     };
 
@@ -82,6 +83,7 @@ private:
     bool fillSlot(TrackSlot& slot, SpscRingBuffer<float>& ring,
                   std::vector<float>& decodeBuf, std::vector<float>& resBuf);
     void applySeekLocked(int64_t targetDeviceFrame);
+    void clearNextLocked();
     int renderRawFrames(float* outStereo, int frames);
 
     double mConfiguredRate = 48000.0;
@@ -100,6 +102,8 @@ private:
     std::atomic<bool> mPromoteRequested{false};
     std::atomic<int64_t> mPendingSeekFrame{-1};
     std::atomic<bool> mFlushRings{false};
+    std::atomic<bool> mWaitingForDecoder{false};
+    std::atomic<bool> mCurrentEof{false};
 
     // Audio-thread-only crossfade & WSOLA time-stretch state
     bool mCrossfading = false;
