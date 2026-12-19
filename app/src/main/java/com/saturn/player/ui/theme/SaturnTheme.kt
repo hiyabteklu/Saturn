@@ -4,6 +4,10 @@ import android.app.ActivityManager
 import android.content.Context
 import android.os.Build
 import android.provider.Settings
+import androidx.compose.foundation.Indication
+import androidx.compose.foundation.IndicationInstance
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.InteractionSource
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
@@ -13,8 +17,23 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.ReadOnlyComposable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.platform.LocalContext
 import com.saturn.player.data.ThemeMode
+
+/** Global ripple killer using Foundation 1.6 Indication API (compose-bom:2024.06.00). */
+object NoIndication : Indication {
+    private object Instance : IndicationInstance {
+        override fun ContentDrawScope.drawIndication() {
+            drawContent()
+        }
+    }
+
+    @Composable
+    override fun rememberUpdatedInstance(interactionSource: InteractionSource): IndicationInstance {
+        return Instance
+    }
+}
 
 val LocalSaturnPalette = staticCompositionLocalOf { paletteFor(ThemeMode.NAVY) }
 val LocalReduceTransparency = staticCompositionLocalOf { false }
@@ -106,6 +125,7 @@ fun SaturnTheme(
         LocalSaturnPalette provides palette,
         LocalReduceTransparency provides effectiveReduceTransparency,
         LocalReduceMotion provides effectiveReduceMotion,
+        LocalIndication provides NoIndication,
         LocalContentColor provides palette.textPrimary
     ) {
         MaterialTheme(

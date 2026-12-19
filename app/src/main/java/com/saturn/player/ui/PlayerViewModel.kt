@@ -235,6 +235,19 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     private val _eqVersion = MutableStateFlow(0)
     val eqVersion: StateFlow<Int> = _eqVersion.asStateFlow()
 
+    private val _reactedTrackIds = MutableStateFlow<Set<Long>>(emptySet())
+    val reactedTrackIds: StateFlow<Set<Long>> = _reactedTrackIds.asStateFlow()
+
+    private val tuneGuardEngine = TuneGuardEngine()
+    private val _guardHint = MutableStateFlow<GuardHintState?>(null)
+    val guardHint: StateFlow<GuardHintState?> = _guardHint.asStateFlow()
+
+    private var lastSlowTelemetryMs = 0L
+    private var cachedOutputInfo = NativeEngine.OutputInfo(48000, 0, 0, false, 0, 0, 0, 0f, 0f)
+    private var cachedAbCompDb = 0f
+    private var cachedCliff = 0f
+    private val pulseBins = FloatArray(32)
+
     private val connection = object : ServiceConnection {
         override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
             val svc = (binder as? PlaybackService.LocalBinder)?.service ?: return
@@ -260,6 +273,9 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
             action = "com.saturn.player.LOCAL_BIND"
         }
         bound = ctx.bindService(bindIntent, connection, Context.BIND_AUTO_CREATE)
+        viewModelScope.launch {
+            presetStore.reactedTrackIdsFlow.collect { _reactedTrackIds.value = it }
+        }
     }
 
     override fun onCleared() {
@@ -305,9 +321,16 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
         pollJob = viewModelScope.launch {
             while (isActive) {
                 if (service != null) {
+                    val now = android.os.SystemClock.elapsedRealtime()
                     val tr = NativeEngine.transportState()
                     val lv = NativeEngine.levels()
-                    val oi = NativeEngine.outputInfo()
+                    // Poll heavier native diagnostics only every 300 ms instead of every frame.
+                    if (now - lastSlowTelemetryMs >= 300L) {
+                        lastSlowTelemetryMs = now
+                        cachedOutputInfo = NativeEngine.outputInfo()
+                        cachedAbCompDb = NativeEngine.abCompDb()
+                        cachedCliff = NativeEngine.detectedCliff()
+                    }
                     _telemetry.value = EngineTelemetry(
                         positionSec = tr.positionSec,
                         durationSec = tr.durationSec,
@@ -316,14 +339,91 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
                         rmsL = lv.rmsL,
                         rmsR = lv.rmsR,
                         limiterGrDb = lv.limiterGrDb,
-                        abCompDb = NativeEngine.abCompDb(),
-                        detectedCliff = NativeEngine.detectedCliff(),
-                        outputInfo = oi
+                        abCompDb = cachedAbCompDb,
+                        detectedCliff = cachedCliff,
+                        outputInfo = cachedOutputInfo
                     )
+                    evaluateTuneGuard(now, lv.limiterGrDb)
                 }
-                delay(50L) // 20 Hz UI telemetry; SpectrumView reads FFT directly at 60 Hz
+                delay(if (_isPlaying.value) 33L else 120L) // ~30 Hz playing, ~8 Hz paused
             }
         }
+    }
+
+    private fun evaluateTuneGuard(nowMs: Long, limiterGrDb: Float) {
+        if (!settings.value.tuneGuardEnabled) {
+            if (_guardHint.value != null) _guardHint.value = null
+            return
+        }
+        val dsp = _dspParams.value
+        val activeSlot = _eqSlots.value.getOrNull(_activeEqSlot.value)
+        val freqs = activeSlot?.let { PresetStore.freqsForCount(it.bandCount).toList() } ?: emptyList()
+        val gains = activeSlot?.gainsDb ?: emptyList()
+        val roomMix = maxOf(
+            if (dsp.reverbEnabled) dsp.reverbLevel else 0f,
+            if (dsp.convolverEnabled) dsp.convolverWet * 100f else 0f
+        )
+        val spatialPct = maxOf(
+            if (dsp.spatialSuiteEnabled) dsp.zSurround else 0f,
+            if (dsp.spatialEnabled) (dsp.spatialWidth * 50f).coerceIn(0f, 100f) else 0f
+        )
+        val hint = tuneGuardEngine.evaluate(
+            GuardInput(
+                enhancementEnabled = dsp.enhancementEnabled && !dsp.bitPerfect,
+                isPlaying = _isPlaying.value,
+                eqEnabled = dsp.eqEnabled,
+                eqBandsDb = gains,
+                eqBandFreqsHz = freqs,
+                powerEnabled = dsp.powerEnabled,
+                powerAmountPct = dsp.powerAmount,
+                powerBassDb = dsp.powerBassDb,
+                crystalEnabled = dsp.crystalEnabled,
+                crystalAmountPct = dsp.crystalAmount,
+                spatialEnabled = dsp.spatialSuiteEnabled || dsp.spatialEnabled,
+                spatialWidthPct = spatialPct,
+                monoOutput = dsp.monoOutput,
+                roomMixPct = roomMix,
+                limiterGrDb = limiterGrDb,
+                outputGain = _outputGain.value
+            ),
+            nowMs = nowMs
+        )
+        if (hint != _guardHint.value) _guardHint.value = hint
+    }
+
+    fun dismissGuardHint() {
+        val cur = _guardHint.value ?: return
+        tuneGuardEngine.dismiss(cur.rule, android.os.SystemClock.elapsedRealtime())
+        _guardHint.value = null
+    }
+
+    fun applyGuardFix() {
+        val cur = _guardHint.value ?: return
+        val dsp = _dspParams.value
+        when (cur.rule) {
+            GuardRuleId.HEADROOM, GuardRuleId.LIMITER_OVERWORKED -> {
+                if (dsp.powerEnabled) setParam(ParamId.POWER_AMOUNT, (dsp.powerAmount * 0.75f).coerceAtLeast(0f))
+                if (dsp.crystalEnabled) setParam(ParamId.CRYSTAL_AMOUNT, (dsp.crystalAmount * 0.75f).coerceAtLeast(0f))
+            }
+            GuardRuleId.BASS_STACKING -> {
+                if (dsp.powerEnabled) setParam(ParamId.POWER_BASS_DB, (dsp.powerBassDb * 0.75f).coerceAtLeast(0f))
+                setParam(ParamId.POWER_AMOUNT, (dsp.powerAmount * 0.80f).coerceAtLeast(0f))
+            }
+            GuardRuleId.OVER_WIDENING -> {
+                setParam(ParamId.Z_SURROUND, (dsp.zSurround * 0.75f).coerceAtLeast(0f))
+                setParam(ParamId.CRYSTAL_AMOUNT, (dsp.crystalAmount * 0.75f).coerceAtLeast(0f))
+            }
+            GuardRuleId.MONO_CLASH -> {
+                setParam(ParamId.SPATIAL_SUITE_ENABLED, 0f)
+                setParam(ParamId.SPATIAL_ENABLED, 0f)
+            }
+            GuardRuleId.ROOM_SPATIAL_OVERLOAD -> {
+                if (dsp.reverbEnabled) setParam(ParamId.REVERB_LEVEL, (dsp.reverbLevel * 0.75f).coerceAtLeast(0f))
+                if (dsp.convolverEnabled) setParam(ParamId.CONVOLVER_WET, (dsp.convolverWet * 0.75f).coerceAtLeast(0f))
+            }
+            GuardRuleId.USELESS_EQ -> Unit
+        }
+        dismissGuardHint()
     }
 
     fun readSpectrumBins(out: FloatArray): Int {
@@ -430,7 +530,29 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     fun clearABLoop() = service?.clearABLoop()
     fun startSleepTimer(minutes: Int) = service?.startSleepTimer(minutes)
     fun cancelSleepTimer() = service?.cancelSleepTimer()
-    fun toggleFavourite(track: Track) = service?.toggleFavourite(track)
+    fun toggleFavourite(track: Track) {
+        val nextFav = !track.isFavourite
+        // Optimistic ViewModel mirror updates UI before service round-trip completes.
+        if (_currentTrack.value?.id == track.id) {
+            _currentTrack.value = _currentTrack.value?.copy(isFavourite = nextFav)
+        }
+        _queue.value = _queue.value.map { if (it.id == track.id) it.copy(isFavourite = nextFav) else it }
+        service?.toggleFavourite(track)
+    }
+
+    fun toggleReaction(trackId: Long) {
+        val prev = _reactedTrackIds.value
+        val next = if (trackId in prev) prev - trackId else prev + trackId
+        _reactedTrackIds.value = next
+        viewModelScope.launch {
+            try {
+                presetStore.setReactedTrackIds(next)
+            } catch (_: Exception) {
+                _reactedTrackIds.value = prev
+            }
+        }
+    }
+
     fun rescanLibrary() = service?.triggerRescan()
     fun clearError() = service?.clearError()
 
@@ -538,14 +660,12 @@ class PlayerViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun readBassPulse(): Float {
-        val svc = service ?: return 0f
-        val bins = FloatArray(32)
-        val n = NativeEngine.getAnalyzer(bins)
+        if (service == null || !_isPlaying.value) return 0f
+        val n = NativeEngine.getAnalyzer(pulseBins)
         if (n <= 0) return 0f
         var sum = 0f
         val count = minOf(4, n)
-        for (i in 0 until count) sum += bins[i]
-        // bins are roughly dB or normalized linear; clamp gracefully
+        for (i in 0 until count) sum += pulseBins[i]
         val avg = sum / count
         return if (avg < 0f) ((avg + 60f) / 60f).coerceIn(0f, 1f) else avg.coerceIn(0f, 1f)
     }

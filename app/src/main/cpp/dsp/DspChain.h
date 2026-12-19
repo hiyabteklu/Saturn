@@ -44,8 +44,18 @@ public:
     void applyParams(const ParamStore& params);
     void process(float* interleavedStereo, int frames);
 
+    // Request a lock-free DSP tail flush (consumed at start of next audio block).
+    void requestReset() { mResetRequested.store(true, std::memory_order_release); }
+
     // One-tap Saturn Signature preset configurator for a given output class.
     static void applySignatureToParams(ParamStore& params, OutputClass cls);
+
+    // U10: Master effects toggle helper (control thread only).
+    // First enable seeds Signature defaults (Power/Spatial/Crystal on, room off, AGC on,
+    // loudness-matched A/B on, limiter on). Subsequent OFF->ON restores the user's last edits.
+    void toggleMasterEffects(ParamStore& params, bool enable, OutputClass cls);
+    void markEffectsSeeded(bool seeded = true) { mEffectsSeeded = seeded; }
+    bool effectsSeeded() const { return mEffectsSeeded; }
 
     // ReplayGain linear multiplier for the currently playing track (set by PlayerCore).
     void setReplayGainLinear(float gain);
@@ -99,6 +109,12 @@ private:
     std::atomic<bool> mSignatureActive{false};
     std::atomic<bool> mAbBypass{false};
     std::atomic<bool> mAbLoudnessMatch{true};
+    std::atomic<bool> mResetRequested{false};
+
+    // Control-thread-only U10 snapshot for master effects toggle
+    bool mEffectsSeeded = false;
+    bool mHasSavedEffects = false;
+    std::vector<float> mSavedEffectParams;
 
     LinearSmoothed mReplayGainSmooth;
     LinearSmoothed mOutputGainSmooth;

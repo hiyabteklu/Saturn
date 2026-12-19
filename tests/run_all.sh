@@ -34,5 +34,7 @@ run_test time_stretch_test tests/time_stretch_test.cpp app/src/main/cpp/dsp/Time
 run_test gapless_test tests/gapless_test.cpp app/src/main/cpp/decode/WavDecoder.cpp app/src/main/cpp/decode/ReplayGain.cpp app/src/main/cpp/engine/Transport.cpp app/src/main/cpp/engine/ParamStore.cpp
 run_test signature_sound_test tests/signature_sound_test.cpp $DSP_CORE $DEC_CORE $ENG_CORE
 run_test chain_test tests/chain_test.cpp $DSP_CORE $DEC_CORE $ENG_CORE
+run_test eof_replay_test tests/eof_replay_test.cpp $DEC_CORE $ENG_CORE app/src/main/cpp/dsp/TimeStretch.cpp app/src/main/cpp/dsp/Fft.cpp
+run_test effects_defaults_test tests/effects_defaults_test.cpp $DSP_CORE $DEC_CORE $ENG_CORE
 
 echo "ALL SATURN HOST TESTS PASSED"

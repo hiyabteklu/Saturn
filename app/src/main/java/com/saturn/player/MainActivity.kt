@@ -15,9 +15,10 @@ import androidx.activity.viewModels
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.foundation.clickable
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -36,10 +37,10 @@ import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,9 +48,16 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.height
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -57,12 +65,14 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.saturn.player.data.Track
+import com.saturn.player.ui.GuardAmber
 import com.saturn.player.ui.PlayerViewModel
+import com.saturn.player.ui.components.ChromeInsets
 import com.saturn.player.ui.components.DrawerAction
 import com.saturn.player.ui.components.GlassInfoDialog
 import com.saturn.player.ui.components.GlassNavBar
 import com.saturn.player.ui.components.GlassNavRail
-import com.saturn.player.ui.components.GlassPanel
+import com.saturn.player.ui.components.LocalChromeInsets
 import com.saturn.player.ui.components.MiniPlayer
 import com.saturn.player.ui.components.MiniPlayerSoundPopover
 import com.saturn.player.ui.components.MoreSheetDialog
@@ -70,6 +80,7 @@ import com.saturn.player.ui.components.QuitConfirmDialog
 import com.saturn.player.ui.components.SaturnBackground
 import com.saturn.player.ui.components.SaturnDrawerContent
 import com.saturn.player.ui.components.SaturnTab
+import com.saturn.player.ui.components.saturnClickable
 import com.saturn.player.ui.screens.CarModeScreen
 import com.saturn.player.ui.screens.DeveloperScreen
 import com.saturn.player.ui.screens.GroupDetailScreen
@@ -81,11 +92,11 @@ import com.saturn.player.ui.screens.SettingsCategory
 import com.saturn.player.ui.screens.SettingsScreen
 import com.saturn.player.ui.screens.SoundScreen
 import com.saturn.player.ui.screens.SplashScreen
+import com.saturn.player.ui.theme.Motion
 import com.saturn.player.ui.theme.SaturnTheme
 import com.saturn.player.ui.theme.SaturnTokens
 import com.saturn.player.ui.theme.SaturnType
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -108,37 +119,39 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun SaturnApp(viewModel: PlayerViewModel, activity: ComponentActivity) {
-    val settings by viewModel.settings.collectAsState()
-    val serviceConnected by viewModel.serviceConnected.collectAsState()
-    val allTracks by viewModel.allTracks.collectAsState()
-    val recentlyAdded by viewModel.recentlyAdded.collectAsState()
-    val mostPlayed by viewModel.mostPlayed.collectAsState()
-    val playlists by viewModel.playlists.collectAsState()
-    val currentTrack by viewModel.currentTrack.collectAsState()
-    val queue by viewModel.queue.collectAsState()
-    val queueIndex by viewModel.queueIndex.collectAsState()
-    val isPlaying by viewModel.isPlaying.collectAsState()
-    val repeatMode by viewModel.repeatMode.collectAsState()
-    val shuffleEnabled by viewModel.shuffleEnabled.collectAsState()
-    val activeOutput by viewModel.activeOutput.collectAsState()
-    val activeOutputClass by viewModel.activeOutputClass.collectAsState()
-    val eqSlots by viewModel.eqSlots.collectAsState()
-    val activeEqSlot by viewModel.activeEqSlot.collectAsState()
-    val lyrics by viewModel.lyrics.collectAsState()
-    val sleepRemaining by viewModel.sleepRemainingSec.collectAsState()
-    val abLoop by viewModel.abLoop.collectAsState()
-    val scanning by viewModel.scanning.collectAsState()
-    val selectedEqBand by viewModel.selectedEqBand.collectAsState()
-    val eqVersion by viewModel.eqVersion.collectAsState()
-    val playbackSpeed by viewModel.playbackSpeed.collectAsState()
-    val outputGain by viewModel.outputGain.collectAsState()
-    val irLoaded by viewModel.convolverIrLoaded.collectAsState()
-    val activePresetId by viewModel.activePresetId.collectAsState()
-    val userPresets by viewModel.userPresets.collectAsState()
-    val outputPresetMap by viewModel.outputPresetMap.collectAsState()
-    val telemetry by viewModel.telemetry.collectAsState()
-    val dsp by viewModel.dspParams.collectAsState()
-    val lastError by viewModel.lastError.collectAsState()
+    val settings by viewModel.settings.collectAsStateWithLifecycle()
+    val serviceConnected by viewModel.serviceConnected.collectAsStateWithLifecycle()
+    val allTracks by viewModel.allTracks.collectAsStateWithLifecycle()
+    val recentlyAdded by viewModel.recentlyAdded.collectAsStateWithLifecycle()
+    val mostPlayed by viewModel.mostPlayed.collectAsStateWithLifecycle()
+    val playlists by viewModel.playlists.collectAsStateWithLifecycle()
+    val currentTrack by viewModel.currentTrack.collectAsStateWithLifecycle()
+    val queue by viewModel.queue.collectAsStateWithLifecycle()
+    val queueIndex by viewModel.queueIndex.collectAsStateWithLifecycle()
+    val isPlaying by viewModel.isPlaying.collectAsStateWithLifecycle()
+    val repeatMode by viewModel.repeatMode.collectAsStateWithLifecycle()
+    val shuffleEnabled by viewModel.shuffleEnabled.collectAsStateWithLifecycle()
+    val activeOutput by viewModel.activeOutput.collectAsStateWithLifecycle()
+    val activeOutputClass by viewModel.activeOutputClass.collectAsStateWithLifecycle()
+    val eqSlots by viewModel.eqSlots.collectAsStateWithLifecycle()
+    val activeEqSlot by viewModel.activeEqSlot.collectAsStateWithLifecycle()
+    val lyrics by viewModel.lyrics.collectAsStateWithLifecycle()
+    val sleepRemaining by viewModel.sleepRemainingSec.collectAsStateWithLifecycle()
+    val abLoop by viewModel.abLoop.collectAsStateWithLifecycle()
+    val scanning by viewModel.scanning.collectAsStateWithLifecycle()
+    val selectedEqBand by viewModel.selectedEqBand.collectAsStateWithLifecycle()
+    val eqVersion by viewModel.eqVersion.collectAsStateWithLifecycle()
+    val playbackSpeed by viewModel.playbackSpeed.collectAsStateWithLifecycle()
+    val outputGain by viewModel.outputGain.collectAsStateWithLifecycle()
+    val irLoaded by viewModel.convolverIrLoaded.collectAsStateWithLifecycle()
+    val activePresetId by viewModel.activePresetId.collectAsStateWithLifecycle()
+    val userPresets by viewModel.userPresets.collectAsStateWithLifecycle()
+    val outputPresetMap by viewModel.outputPresetMap.collectAsStateWithLifecycle()
+    val telemetry by viewModel.telemetry.collectAsStateWithLifecycle()
+    val dsp by viewModel.dspParams.collectAsStateWithLifecycle()
+    val lastError by viewModel.lastError.collectAsStateWithLifecycle()
+    val reactedTrackIds by viewModel.reactedTrackIds.collectAsStateWithLifecycle()
+    val guardHint by viewModel.guardHint.collectAsStateWithLifecycle()
 
     val signatureActive = dsp.powerEnabled || dsp.spatialSuiteEnabled || dsp.crystalEnabled
     val totalDurationMs = remember(allTracks) { allTracks.sumOf { it.durationMs.coerceAtLeast(0L) } }
@@ -151,18 +164,14 @@ private fun SaturnApp(viewModel: PlayerViewModel, activity: ComponentActivity) {
     var infoDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
     var libraryTabRequest by remember { mutableIntStateOf(0) }
     var settingsInitialCategory by remember { mutableStateOf<SettingsCategory?>(null) }
+    var settingsHighlightTitle by remember { mutableStateOf<String?>(null) }
     var selectedDrawerAction by remember { mutableStateOf<DrawerAction?>(DrawerAction.SONGS) }
-    var bassPulse by remember { mutableFloatStateOf(0f) }
 
-    // Poll subtle low-band pulse when playing and enabled
-    LaunchedEffect(isPlaying, settings.navBassPulseEnabled, settings.reduceMotion) {
-        if (!isPlaying || !settings.navBassPulseEnabled || settings.reduceMotion) {
-            bassPulse = 0f
-            return@LaunchedEffect
-        }
-        while (isActive) {
-            bassPulse = viewModel.readBassPulse()
-            delay(80L)
+    // Auto-dismiss soft-amber toast after 3 s
+    LaunchedEffect(lastError) {
+        if (lastError != null) {
+            delay(Motion.TOAST_MS)
+            viewModel.clearError()
         }
     }
 
@@ -317,66 +326,83 @@ private fun SaturnApp(viewModel: PlayerViewModel, activity: ComponentActivity) {
             val isTablet = maxWidth >= 840.dp
             val showChrome = settings.onboardingDone && currentRoute != "car_mode" && currentRoute != "onboarding"
             val showMiniPlayer = showChrome && currentTrack != null && currentRoute != SaturnTab.NOW_PLAYING.route && currentRoute != "developer"
-            val bottomChromePad = navBottom +
-                (if (showChrome && !isTablet) 88.dp else 0.dp) +
-                (if (showMiniPlayer) 68.dp else 0.dp)
+            val navH = if (showChrome && !isTablet) 74.dp else 0.dp
+            val miniH = if (showMiniPlayer) 66.dp else 0.dp
+            val bottomChromePad = navBottom + navH + miniH + (if (showChrome) 12.dp else 0.dp)
+            val chromeInsets = ChromeInsets(
+                navBarHeight = navH,
+                miniPlayerHeight = miniH,
+                systemBottom = navBottom,
+                bottomTotal = bottomChromePad
+            )
             val screenPadding = PaddingValues(top = statusTop, bottom = bottomChromePad)
             val isNowPlayingRoute = currentRoute == SaturnTab.NOW_PLAYING.route
 
-            SaturnBackground(
-                artworkUri = currentTrack?.artUri,
-                showBlurredArt = isNowPlayingRoute && settings.nowPlayingBgStyle == 0
-            ) {
-                if (!settings.onboardingDone) {
-                    OnboardingScreen(
-                        onGrantPermissions = { permLauncher.launch(requiredPermissions) },
-                        onContinueWithout = { viewModel.updateSettings { it.copy(onboardingDone = true) } }
-                    )
-                } else {
-                    ModalNavigationDrawer(
-                        drawerState = drawerState,
-                        scrimColor = SaturnTokens.Abyss.copy(alpha = 0.55f),
-                        gesturesEnabled = showChrome && currentRoute != "developer",
-                        drawerContent = {
-                            SaturnDrawerContent(
-                                selectedAction = selectedDrawerAction,
-                                trackCount = allTracks.size,
-                                totalDurationMs = totalDurationMs,
-                                playlistCount = playlists.size,
-                                favouriteCount = favouriteCount,
-                                wifiAddress = null,
-                                bassPulse = bassPulse,
-                                contentPadding = PaddingValues(top = statusTop, bottom = navBottom),
-                                onSelect = ::handleDrawerAction
-                            )
-                        }
-                    ) {
-                        Row(modifier = Modifier.fillMaxSize()) {
-                            if (isTablet && showChrome) {
-                                GlassNavRail(
-                                    currentRoute = currentRoute,
-                                    signatureActive = signatureActive,
-                                    scanning = scanning,
-                                    onNavigate = ::navigateTab,
-                                    onOpenMore = { showMoreSheet = true },
-                                    onOpenDrawer = { scope.launch { drawerState.open() } },
-                                    contentPadding = PaddingValues(top = statusTop, bottom = navBottom)
+            CompositionLocalProvider(LocalChromeInsets provides chromeInsets) {
+                SaturnBackground(
+                    artworkUri = currentTrack?.artUri,
+                    showBlurredArt = isNowPlayingRoute && settings.nowPlayingBgStyle == 0
+                ) {
+                    if (!settings.onboardingDone) {
+                        OnboardingScreen(
+                            onGrantPermissions = { permLauncher.launch(requiredPermissions) },
+                            onContinueWithout = { viewModel.updateSettings { it.copy(onboardingDone = true) } }
+                        )
+                    } else {
+                        ModalNavigationDrawer(
+                            drawerState = drawerState,
+                            scrimColor = SaturnTokens.Abyss.copy(alpha = 0.56f),
+                            gesturesEnabled = showChrome && currentRoute != "developer",
+                            drawerContent = {
+                                SaturnDrawerContent(
+                                    selectedAction = selectedDrawerAction,
+                                    trackCount = allTracks.size,
+                                    totalDurationMs = totalDurationMs,
+                                    playlistCount = playlists.size,
+                                    favouriteCount = favouriteCount,
+                                    wifiAddress = null,
+                                    bassPulse = viewModel::readBassPulse,
+                                    contentPadding = PaddingValues(top = statusTop, bottom = navBottom),
+                                    onSelect = ::handleDrawerAction
                                 )
                             }
+                        ) {
+                            Row(modifier = Modifier.fillMaxSize()) {
+                                if (isTablet && showChrome) {
+                                    GlassNavRail(
+                                        currentRoute = currentRoute,
+                                        signatureActive = signatureActive,
+                                        scanning = scanning,
+                                        onNavigate = ::navigateTab,
+                                        onOpenMore = { showMoreSheet = true },
+                                        onOpenDrawer = { scope.launch { drawerState.open() } },
+                                        contentPadding = PaddingValues(top = statusTop, bottom = navBottom)
+                                    )
+                                }
 
-                            Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                                val shiftMs = if (SaturnTheme.reduceMotion) 0 else 220
-                                NavHost(
-                                    navController = navController,
-                                    startDestination = SaturnTab.HOME.route,
-                                    enterTransition = {
-                                        fadeIn(tween(shiftMs)) + slideInVertically(tween(shiftMs)) { (it * 0.02f).toInt().coerceAtMost(24) }
-                                    },
-                                    exitTransition = {
-                                        fadeOut(tween(shiftMs)) + slideOutVertically(tween(shiftMs)) { -(it * 0.015f).toInt().coerceAtMost(18) }
-                                    }
-                                ) {
-                                    composable(SaturnTab.HOME.route) {
+                                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                                    val reduceM = SaturnTheme.reduceMotion
+                                    NavHost(
+                                        navController = navController,
+                                        startDestination = SaturnTab.HOME.route,
+                                        enterTransition = {
+                                            if (reduceM) fadeIn(tween(0))
+                                            else fadeIn(Motion.FadeInSpec) + slideInHorizontally(Motion.SlideInSpec) { (it * 0.12f).toInt() }
+                                        },
+                                        exitTransition = {
+                                            if (reduceM) fadeOut(tween(0))
+                                            else fadeOut(Motion.FadeOutSpec) + slideOutHorizontally(Motion.SlideOutSpec) { -(it * 0.04f).toInt() }
+                                        },
+                                        popEnterTransition = {
+                                            if (reduceM) fadeIn(tween(0))
+                                            else fadeIn(Motion.FadeInSpec) + slideInHorizontally(Motion.SlideInSpec) { -(it * 0.08f).toInt() }
+                                        },
+                                        popExitTransition = {
+                                            if (reduceM) fadeOut(tween(0))
+                                            else fadeOut(Motion.FadeOutSpec) + slideOutHorizontally(Motion.SlideOutSpec) { (it * 0.12f).toInt() }
+                                        }
+                                    ) {
+                                        composable(SaturnTab.HOME.route) {
                                         HomeScreen(
                                             currentTrack = currentTrack,
                                             isPlaying = isPlaying,
@@ -502,6 +528,9 @@ private fun SaturnApp(viewModel: PlayerViewModel, activity: ComponentActivity) {
                                             abLoop = abLoop,
                                             dsp = dsp,
                                             defaultSleepMinutes = settings.defaultSleepMinutes,
+                                            reactedTrackIds = reactedTrackIds,
+                                            guardHint = guardHint,
+                                            energy = viewModel::readBassPulse,
                                             readSpectrum = viewModel::readSpectrumBins,
                                             onTogglePlayPause = { viewModel.togglePlayPause() },
                                             onNext = { viewModel.skipNext() },
@@ -510,6 +539,9 @@ private fun SaturnApp(viewModel: PlayerViewModel, activity: ComponentActivity) {
                                             onToggleShuffle = { viewModel.toggleShuffle() },
                                             onCycleRepeat = { viewModel.cycleRepeatMode() },
                                             onToggleFavourite = { viewModel.toggleFavourite(it) },
+                                            onToggleReaction = { viewModel.toggleReaction(it) },
+                                            onDismissGuardHint = { viewModel.dismissGuardHint() },
+                                            onApplyGuardFix = { viewModel.applyGuardFix() },
                                             onJumpQueue = { viewModel.jumpToQueueIndex(it) },
                                             onRemoveQueue = { viewModel.removeFromQueue(it) },
                                             onSetSpeed = { viewModel.setPlaybackSpeed(it) },
@@ -542,6 +574,9 @@ private fun SaturnApp(viewModel: PlayerViewModel, activity: ComponentActivity) {
                                             activePresetId = activePresetId,
                                             userPresets = userPresets,
                                             irLoaded = irLoaded,
+                                            guardHint = guardHint,
+                                            onDismissGuardHint = { viewModel.dismissGuardHint() },
+                                            onApplyGuardFix = { viewModel.applyGuardFix() },
                                             readSpectrum = viewModel::readSpectrumBins,
                                             sampleEqCurve = viewModel::sampleEqCurve,
                                             onSetParam = { p, v -> viewModel.setParam(p, v) },
@@ -575,6 +610,7 @@ private fun SaturnApp(viewModel: PlayerViewModel, activity: ComponentActivity) {
                                             outputPresetMap = outputPresetMap,
                                             userPresets = userPresets,
                                             initialCategory = settingsInitialCategory,
+                                            initialHighlightTitle = settingsHighlightTitle,
                                             onUpdateSettings = { viewModel.updateSettings(it) },
                                             onSetParam = { p, v -> viewModel.setParam(p, v) },
                                             onSelectOutputClass = { viewModel.setOutputClass(it) },
@@ -583,8 +619,21 @@ private fun SaturnApp(viewModel: PlayerViewModel, activity: ComponentActivity) {
                                             onRescanLibrary = { viewModel.rescanLibrary() },
                                             onResetAllSettings = { viewModel.resetAllSettings() },
                                             onOpenDeveloperWorkbench = { navController.navigate("developer") },
+                                            onReplayTour = { navController.navigate("onboarding") },
+                                            onOpenTuneGuardSetting = {
+                                                settingsInitialCategory = SettingsCategory.SOUND_OUTPUT
+                                                settingsHighlightTitle = "Tune Guard"
+                                            },
                                             onOpenDrawer = { scope.launch { drawerState.open() } },
                                             contentPadding = screenPadding
+                                        )
+                                    }
+
+                                    composable("onboarding") {
+                                        OnboardingScreen(
+                                            isReplay = true,
+                                            onGrantPermissions = { navController.popBackStack() },
+                                            onContinueWithout = { navController.popBackStack() }
                                         )
                                     }
 
@@ -616,23 +665,46 @@ private fun SaturnApp(viewModel: PlayerViewModel, activity: ComponentActivity) {
                                     }
                                 }
 
-                                // Error toast glass banner
+                                // Soft bottom gradient scrim so scrolled list text never peeks behind floating bars
+                                if (showChrome) {
+                                    Box(
+                                        modifier = Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .fillMaxWidth()
+                                            .height(navBottom + navH + miniH + 48.dp)
+                                            .background(
+                                                Brush.verticalGradient(
+                                                    colors = listOf(Color.Transparent, SaturnTheme.palette.base.copy(alpha = 0.90f), SaturnTheme.palette.base)
+                                                )
+                                            )
+                                    )
+                                }
+
+                                // Bottom-anchored soft-amber toast above mini player & nav (auto-dismisses after 3 s)
                                 val err = lastError
                                 if (err != null) {
-                                    GlassPanel(
+                                    val toastShape = RoundedCornerShape(16.dp)
+                                    Box(
                                         modifier = Modifier
-                                            .align(Alignment.TopCenter)
-                                            .padding(top = statusTop + 12.dp, start = 20.dp, end = 20.dp)
-                                            .clickable { viewModel.clearError() },
-                                        cornerRadius = 16.dp,
-                                        selected = true
+                                            .align(Alignment.BottomCenter)
+                                            .padding(
+                                                bottom = bottomChromePad + 8.dp,
+                                                start = 20.dp,
+                                                end = 20.dp
+                                            )
+                                            .fillMaxWidth()
+                                            .clip(toastShape)
+                                            .background(SaturnTheme.palette.surfaceRaised.copy(alpha = 0.96f))
+                                            .border(1.dp, GuardAmber.copy(alpha = 0.45f), toastShape)
+                                            .saturnClickable(shape = toastShape) { viewModel.clearError() }
+                                            .padding(horizontal = 14.dp, vertical = 11.dp)
                                     ) {
                                         Row(
                                             horizontalArrangement = Arrangement.spacedBy(12.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            Text(err, style = SaturnType.Caption, color = SaturnTheme.palette.danger, modifier = Modifier.weight(1f))
-                                            Text("DISMISS", style = SaturnType.LabelCaps, color = SaturnTheme.palette.textPrimary)
+                                            Text(err, fontSize = 13.sp, color = GuardAmber, modifier = Modifier.weight(1f))
+                                            Text("Dismiss", fontSize = 12.sp, color = SaturnTheme.palette.textPrimary)
                                         }
                                     }
                                 }
@@ -643,8 +715,8 @@ private fun SaturnApp(viewModel: PlayerViewModel, activity: ComponentActivity) {
                                         modifier = Modifier
                                             .align(Alignment.BottomCenter)
                                             .fillMaxWidth()
-                                            .padding(bottom = navBottom + 16.dp),
-                                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                                            .padding(bottom = navBottom + 10.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp)
                                     ) {
                                         val tr = currentTrack
                                         if (showMiniPlayer && tr != null) {
@@ -668,7 +740,7 @@ private fun SaturnApp(viewModel: PlayerViewModel, activity: ComponentActivity) {
                                                 onNavigate = ::navigateTab,
                                                 onOpenMore = { showMoreSheet = true },
                                                 isPlaying = isPlaying,
-                                                bassPulse = bassPulse,
+                                                bassPulse = viewModel::readBassPulse,
                                                 bassPulseEnabled = settings.navBassPulseEnabled,
                                                 signatureActive = signatureActive,
                                                 scanning = scanning
@@ -688,6 +760,7 @@ private fun SaturnApp(viewModel: PlayerViewModel, activity: ComponentActivity) {
                         onFinished = { showSplash = false }
                     )
                 }
+            }
             }
         }
 

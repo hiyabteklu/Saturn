@@ -114,6 +114,64 @@ void DspChain::applySignatureToParams(ParamStore& p, OutputClass cls) {
     p.set(ParamId::LimiterCeilingDb, prof.limiterCeilingDb);
 }
 
+void DspChain::toggleMasterEffects(ParamStore& p, bool enable, OutputClass cls) {
+    const int n = ParamStore::kCount;
+    if (mSavedEffectParams.size() != static_cast<size_t>(n)) {
+        mSavedEffectParams.assign(static_cast<size_t>(n), 0.0f);
+    }
+
+    auto isUserPreserved = [](int idx) {
+        return idx == static_cast<int>(ParamId::EnhancementEnabled) ||
+               idx == static_cast<int>(ParamId::OutputGain) ||
+               idx == static_cast<int>(ParamId::ReplayGainMode) ||
+               idx == static_cast<int>(ParamId::ReplayGainPreampDb) ||
+               idx == static_cast<int>(ParamId::ReplayGainFallbackDb) ||
+               idx == static_cast<int>(ParamId::ReplayGainPreventClip) ||
+               idx == static_cast<int>(ParamId::CrossfadeSeconds) ||
+               idx == static_cast<int>(ParamId::PlaybackSpeed) ||
+               idx == static_cast<int>(ParamId::Balance) ||
+               idx == static_cast<int>(ParamId::MonoOutput);
+    };
+
+    if (!enable) {
+        if (mEffectsSeeded) {
+            for (int i = 0; i < n; ++i) {
+                mSavedEffectParams[static_cast<size_t>(i)] = p.getByIndex(i);
+            }
+            mHasSavedEffects = true;
+        }
+        p.set(ParamId::EnhancementEnabled, 0.0f);
+        return;
+    }
+
+    if (!mEffectsSeeded) {
+        // First time master effects are turned ON: apply curated Signature defaults
+        // (room off, AGC on, loudness-matched A/B on, limiter on at safe ceiling, gain untouched).
+        applySignatureToParams(p, cls);
+        p.set(ParamId::ReverbEnabled, 0.0f);
+        p.set(ParamId::ConvolverEnabled, 0.0f);
+        p.set(ParamId::AgcEnabled, 1.0f);
+        p.set(ParamId::AbLoudnessMatch, 1.0f);
+        p.set(ParamId::LimiterEnabled, 1.0f);
+        p.set(ParamId::EqEnabled, 1.0f);
+        mEffectsSeeded = true;
+        for (int i = 0; i < n; ++i) {
+            mSavedEffectParams[static_cast<size_t>(i)] = p.getByIndex(i);
+        }
+        mHasSavedEffects = true;
+    } else if (mHasSavedEffects) {
+        // Restore the user's last edited effect state cleanly.
+        for (int i = 0; i < n; ++i) {
+            if (!isUserPreserved(i)) {
+                p.setByIndex(i, mSavedEffectParams[static_cast<size_t>(i)]);
+            }
+        }
+        p.set(ParamId::EnhancementEnabled, 1.0f);
+    } else {
+        p.set(ParamId::EnhancementEnabled, 1.0f);
+    }
+}
+
 void DspChain::applyParams(const ParamStore& p) {
     const bool masterOn = p.getBool(ParamId::EnhancementEnabled);
     const bool bitPerfect = p.getBool(ParamId::BitPerfectMode);
@@ -238,6 +296,10 @@ void DspChain::applyParams(const ParamStore& p) {
 
 void DspChain::process(float* interleavedStereo, int frames) {
     if (!interleavedStereo || frames <= 0) return;
+
+    if (mResetRequested.exchange(false, std::memory_order_acq_rel)) {
+        reset();
+    }
 
     // 1. Input Gain / ReplayGain (skip when 1.0 & settled for strict bit-transparency)
     mReplayGainSmooth.setTarget(mReplayGainLinear.load(std::memory_order_relaxed));

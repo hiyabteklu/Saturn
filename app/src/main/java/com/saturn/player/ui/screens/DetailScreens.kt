@@ -23,7 +23,9 @@ import androidx.compose.ui.unit.dp
 import com.saturn.player.data.Track
 import com.saturn.player.ui.components.GlassChip
 import com.saturn.player.ui.components.GlassIconButton
+import androidx.compose.foundation.shape.RoundedCornerShape
 import com.saturn.player.ui.components.TrackRow
+import com.saturn.player.ui.components.saturnClickable
 import com.saturn.player.ui.icons.SaturnIcons
 import com.saturn.player.ui.theme.SaturnSpace
 import com.saturn.player.ui.theme.SaturnTheme
@@ -108,7 +110,7 @@ fun GroupDetailScreen(
                                         "UP",
                                         style = SaturnType.LabelCaps,
                                         color = palette.textSecondary,
-                                        modifier = Modifier.clickable { onMoveTrack(idx, idx - 1) }.padding(4.dp)
+                                        modifier = Modifier.saturnClickable(shape = RoundedCornerShape(6.dp)) { onMoveTrack(idx, idx - 1) }.padding(6.dp)
                                     )
                                 }
                                 if (onRemoveFromPlaylist != null) {
@@ -116,7 +118,7 @@ fun GroupDetailScreen(
                                         SaturnIcons.Close,
                                         contentDescription = "Remove ${track.title}",
                                         tint = palette.textTertiary,
-                                        modifier = Modifier.size(18.dp).clickable { onRemoveFromPlaylist(track) }
+                                        modifier = Modifier.size(20.dp).saturnClickable(shape = RoundedCornerShape(6.dp)) { onRemoveFromPlaylist(track) }
                                     )
                                 }
                             }

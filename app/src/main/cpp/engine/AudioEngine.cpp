@@ -118,7 +118,31 @@ void AudioEngine::setGain(float g) {
 }
 
 void AudioEngine::setParam(int id, float value) {
+    if (id == static_cast<int>(ParamId::EnhancementEnabled)) {
+        const bool wantOn = value >= 0.5f;
+        const bool currentlyOn = mParams.getBool(ParamId::EnhancementEnabled);
+        if (wantOn != currentlyOn || (wantOn && !mChain.effectsSeeded())) {
+            const int outIdx = std::clamp(
+                static_cast<int>(std::llround(mParams.get(ParamId::OutputClass))),
+                0, static_cast<int>(OutputClass::Count) - 1);
+            mChain.toggleMasterEffects(mParams, wantOn, static_cast<OutputClass>(outIdx));
+        } else {
+            mParams.setByIndex(id, value);
+        }
+        return;
+    }
+
     mParams.setByIndex(id, value);
+    // Editing any effect control directly marks user-owned state so future OFF/ON keeps edits.
+    if (id == static_cast<int>(ParamId::PowerEnabled) ||
+        id == static_cast<int>(ParamId::SpatialSuiteEnabled) ||
+        id == static_cast<int>(ParamId::CrystalEnabled) ||
+        id == static_cast<int>(ParamId::PowerAmount) ||
+        id == static_cast<int>(ParamId::ZBass) ||
+        id == static_cast<int>(ParamId::CrystalAmount)) {
+        mChain.markEffectsSeeded(true);
+    }
+
     if (id == static_cast<int>(ParamId::ReplayGainMode) ||
         id == static_cast<int>(ParamId::ReplayGainPreampDb) ||
         id == static_cast<int>(ParamId::ReplayGainFallbackDb) ||
@@ -148,6 +172,7 @@ void AudioEngine::applyReplayGainConfig() {
 bool AudioEngine::loadTrackPath(const std::string& path) {
     if (!mPlayer.loadTrackPath(path)) return false;
     setSource(Source::Player);
+    mChain.requestReset();
     return true;
 }
 
@@ -155,6 +180,7 @@ bool AudioEngine::loadTrackFd(int fd, int64_t offset, int64_t length, bool takeO
                               const std::string& hintExt) {
     if (!mPlayer.loadTrackFd(fd, offset, length, takeOwnership, hintExt)) return false;
     setSource(Source::Player);
+    mChain.requestReset();
     return true;
 }
 
@@ -165,6 +191,10 @@ bool AudioEngine::preloadNextFd(int fd, int64_t offset, int64_t length, bool tak
 
 void AudioEngine::playTrack() {
     setSource(Source::Player);
+    if (mPlayer.isEndOfTrackReached()) {
+        mPlayer.seekFrames(0);
+        mChain.requestReset();
+    }
     mPlayer.play();
     start();
 }
@@ -175,10 +205,15 @@ void AudioEngine::pauseTrack() {
 
 void AudioEngine::stopTrack() {
     mPlayer.stop();
+    mChain.requestReset();
 }
 
 void AudioEngine::seekSeconds(double seconds) {
+    const bool fromEof = mPlayer.isEndOfTrackReached();
     mPlayer.seekSeconds(seconds);
+    if (fromEof) {
+        mChain.requestReset();
+    }
 }
 
 void AudioEngine::loadConvolverIrPathAsync(const std::string& path) {

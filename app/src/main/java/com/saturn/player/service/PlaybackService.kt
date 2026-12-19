@@ -103,6 +103,7 @@ class PlaybackService : MediaSessionService() {
     private var playCountedForCurrent = false
     private var lastWidgetPushMs = 0L
     private var engineReady = false
+    private var consecutiveLoadFailures = 0
 
     private val _currentTrack = MutableStateFlow<Track?>(null)
     val currentTrack: StateFlow<Track?> = _currentTrack.asStateFlow()
@@ -216,7 +217,8 @@ class PlaybackService : MediaSessionService() {
             if (engineReady) {
                 val tr = NativeEngine.transportState()
                 val playingNow = tr.state == NativeEngine.STATE_PLAYING
-                if (playingNow != _isPlaying.value) {
+                val wasPlaying = _isPlaying.value
+                if (playingNow != wasPlaying) {
                     _isPlaying.value = playingNow
                     saturnPlayer.notifyStateChanged()
                     pushWidgetUpdate(force = true)
@@ -232,7 +234,7 @@ class PlaybackService : MediaSessionService() {
                     }
                     saturnPlayer.notifyStateChanged()
                     pushWidgetUpdate(force = true)
-                } else if (tr.ended && _isPlaying.value) {
+                } else if (tr.ended && wasPlaying) {
                     val next = queue.moveToNext(userInitiated = false)
                     if (next != null) {
                         loadAndPlayTrack(next, autoStart = true)
@@ -524,10 +526,15 @@ class PlaybackService : MediaSessionService() {
 
     fun resumePlayback() {
         if (!engineReady) return
-        val cur = queue.currentTrack
-        if (cur == null) return
+        val cur = queue.currentTrack ?: return
+        val tr = NativeEngine.transportState()
         if (currentPlayingUri != cur.uri) {
             loadAndPlayTrack(cur, autoStart = true)
+            return
+        }
+        if (tr.ended) {
+            // Track finished: reload cleanly from the start so EOF flags & DSP tails are fully reset.
+            loadAndPlayTrack(cur, autoStart = true, seekMs = 0L)
             return
         }
         if (requestAudioFocus()) {
@@ -866,18 +873,52 @@ class PlaybackService : MediaSessionService() {
     }
 
     fun toggleFavourite(track: Track) {
+        val nextFav = !track.isFavourite
+        // Optimistic immediate update so icons & rows flip instantaneously.
+        val prevCurrent = _currentTrack.value
+        val prevQueue = _queueSnapshot.value
+        if (prevCurrent?.id == track.id) {
+            _currentTrack.value = prevCurrent.copy(isFavourite = nextFav)
+        }
+        _queueSnapshot.value = prevQueue.map {
+            if (it.id == track.id) it.copy(isFavourite = nextFav) else it
+        }
         serviceScope.launch(Dispatchers.IO) {
-            database.trackDao().setFavourite(track.id, !track.isFavourite)
+            try {
+                database.trackDao().setFavourite(track.id, nextFav)
+            } catch (_: Exception) {
+                // Roll back on persistence error
+                _currentTrack.value = prevCurrent
+                _queueSnapshot.value = prevQueue
+            }
         }
     }
 
     private fun loadAndPlayTrack(track: Track, autoStart: Boolean, seekMs: Long = 0L) {
-        val ok = loadTrackIntoEngine(track, seekMs, autoStart)
+        var ok = loadTrackIntoEngine(track, seekMs, autoStart)
+        if (!ok) {
+            // Silent single retry before skipping to the next playable file.
+            ok = loadTrackIntoEngine(track, seekMs, autoStart)
+        }
         if (ok) {
+            consecutiveLoadFailures = 0
             onActiveTrackChanged(track, resetPlayStats = true)
             preloadNextIfEnabled()
         } else {
-            _lastError.value = "Unable to decode ${track.title}."
+            consecutiveLoadFailures++
+            _lastError.value = "This file would not open. Skipping to the next one."
+            val maxAttempts = queue.tracks.size.coerceAtLeast(1)
+            if (autoStart && consecutiveLoadFailures < maxAttempts) {
+                val next = queue.moveToNext(userInitiated = false)
+                if (next != null && next.id != track.id) {
+                    mainHandler.post { loadAndPlayTrack(next, autoStart = true) }
+                } else {
+                    _isPlaying.value = false
+                }
+            } else {
+                consecutiveLoadFailures = 0
+                _isPlaying.value = false
+            }
         }
         saturnPlayer.notifyStateChanged()
         pushWidgetUpdate(force = true)

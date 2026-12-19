@@ -1,7 +1,7 @@
 package com.saturn.player.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,15 +24,18 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.saturn.player.data.OutputClass
 import com.saturn.player.ui.icons.SaturnIcons
 import com.saturn.player.ui.theme.SaturnShape
@@ -57,20 +60,24 @@ fun GlassTopBar(
         modifier
             .fillMaxWidth()
             .height(64.dp)
-            .glass(cornerRadius = 0.dp)
-            .padding(horizontal = 16.dp)
+            .background(
+                Brush.verticalGradient(
+                    listOf(palette.surfaceRaised.copy(alpha = 0.94f), palette.base.copy(alpha = 0.90f))
+                )
+            )
+            .padding(horizontal = 12.dp)
     } else {
         modifier
             .fillMaxWidth()
             .height(64.dp)
             .background(Color.Transparent)
-            .padding(horizontal = 16.dp)
+            .padding(horizontal = 12.dp)
     }
 
     Row(
         modifier = containerMod,
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         if (onLeadingClick != null) {
             GlassIconButton(
@@ -98,7 +105,7 @@ fun GlassTopBar(
     }
 }
 
-/** Tablet / width >= 840 dp glass navigation rail replacing the bottom pill. */
+/** Tablet / width >= 840 dp glass navigation rail with 56x40 capsule pill indicator (U5). */
 @Composable
 fun GlassNavRail(
     currentRoute: String,
@@ -111,6 +118,7 @@ fun GlassNavRail(
     modifier: Modifier = Modifier
 ) {
     val palette = SaturnTheme.palette
+    val pillShape = RoundedCornerShape(50)
     Column(
         modifier = modifier
             .width(84.dp)
@@ -120,7 +128,13 @@ fun GlassNavRail(
                 bottom = contentPadding.calculateBottomPadding() + 16.dp,
                 start = 12.dp
             )
-            .glass(cornerRadius = SaturnShape.PanelRadius)
+            .clip(RoundedCornerShape(SaturnShape.PanelRadius))
+            .background(
+                Brush.verticalGradient(
+                    listOf(palette.surfaceRaised.copy(alpha = 0.96f), palette.base.copy(alpha = 0.99f))
+                )
+            )
+            .border(1.dp, palette.strokeStart, RoundedCornerShape(SaturnShape.PanelRadius))
             .padding(vertical = 14.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.SpaceBetween
@@ -131,29 +145,37 @@ fun GlassNavRail(
 
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             SaturnTab.entries.forEach { tab ->
                 val selected = tab.route == currentRoute
-                Box(
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp),
                     modifier = Modifier
-                        .size(width = 56.dp, height = 48.dp)
-                        .then(
-                            if (selected) Modifier.glass(cornerRadius = 16.dp, selected = true, glowActive = true)
-                            else Modifier.clip(RoundedCornerShape(16.dp))
-                        )
-                        .clickable(role = Role.Tab, onClickLabel = tab.label) {
+                        .clip(pillShape)
+                        .saturnClickable(shape = pillShape, role = Role.Tab, onClickLabel = tab.label) {
                             if (tab == SaturnTab.MORE) onOpenMore() else onNavigate(tab)
-                        },
-                    contentAlignment = Alignment.Center
+                        }
+                        .padding(vertical = 2.dp)
                 ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 56.dp, height = 40.dp)
+                            .clip(pillShape)
+                            .background(if (selected) palette.glassStrong.copy(alpha = 0.92f) else Color.Transparent)
+                            .then(
+                                if (selected) Modifier.border(1.dp, palette.textPrimary.copy(alpha = 0.24f), pillShape)
+                                else Modifier
+                            ),
+                        contentAlignment = Alignment.Center
+                    ) {
                         Box(contentAlignment = Alignment.TopEnd) {
                             Icon(
                                 imageVector = tab.icon,
                                 contentDescription = tab.label,
                                 tint = if (selected) palette.textPrimary else palette.textTertiary,
-                                modifier = Modifier.size(if (tab == SaturnTab.NOW_PLAYING) 24.dp else 20.dp)
+                                modifier = Modifier.size(24.dp)
                             )
                             if (tab == SaturnTab.SOUND && signatureActive) {
                                 Box(
@@ -172,14 +194,15 @@ fun GlassNavRail(
                                 )
                             }
                         }
-                        if (selected) {
-                            Text(
-                                text = if (tab == SaturnTab.NOW_PLAYING) "Play" else tab.label,
-                                style = SaturnType.LabelCaps,
-                                color = palette.textPrimary,
-                                maxLines = 1
-                            )
-                        }
+                    }
+                    if (selected) {
+                        Text(
+                            text = tab.label,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = palette.textPrimary,
+                            maxLines = 1
+                        )
                     }
                 }
             }
@@ -198,8 +221,8 @@ enum class DrawerAction {
 }
 
 /**
- * Left glass ModalNavigationDrawer panel (304 dp, docs/NAV_UI_SPLASH.md §3.3).
- * Displays SaturnMark, library counts/duration, and 4 sectioned groups with left bar indicator.
+ * Left glass ModalNavigationDrawer panel (304 dp).
+ * Accepts [bassPulse] lambda so reading pulse inside graphicsLayer never recomposes the drawer.
  */
 @Composable
 fun SaturnDrawerContent(
@@ -209,7 +232,7 @@ fun SaturnDrawerContent(
     playlistCount: Int,
     favouriteCount: Int,
     wifiAddress: String?,
-    bassPulse: Float,
+    bassPulse: () -> Float,
     contentPadding: PaddingValues,
     onSelect: (DrawerAction) -> Unit
 ) {
@@ -221,8 +244,7 @@ fun SaturnDrawerContent(
         modifier = Modifier
             .width(304.dp)
             .fillMaxHeight()
-            .background(if (palette.isLight) palette.surfaceRaised.copy(alpha = 0.96f) else SaturnTokens.Navy900.copy(alpha = 0.94f))
-            .glass(cornerRadius = 0.dp)
+            .background(if (palette.isLight) palette.surfaceRaised.copy(alpha = 0.98f) else SaturnTokens.Navy900.copy(alpha = 0.97f))
             .verticalScroll(scroll)
             .padding(
                 top = contentPadding.calculateTopPadding() + SaturnSpace.lg,
@@ -232,20 +254,26 @@ fun SaturnDrawerContent(
             ),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
-        // Header
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(bottom = SaturnSpace.md),
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            SaturnMark(
-                size = 112.dp,
-                animated = true,
-                tiltOffsetDeg = tiltFromScroll,
-                bassPulse = bassPulse,
-                contentDescription = "Saturn"
-            )
+            Box(
+                modifier = Modifier.graphicsLayer {
+                    val s = 1f + bassPulse().coerceIn(0f, 1f) * 0.03f
+                    scaleX = s
+                    scaleY = s
+                }
+            ) {
+                SaturnMark(
+                    size = 112.dp,
+                    animated = true,
+                    tiltOffsetDeg = tiltFromScroll,
+                    contentDescription = "Saturn"
+                )
+            }
             Text("SATURN", style = SaturnType.TitleLarge, color = palette.textPrimary)
             Text(
                 "$trackCount tracks · ${formatDurationSummary(totalDurationMs)}",
@@ -254,7 +282,7 @@ fun SaturnDrawerContent(
             )
         }
 
-        DrawerDivider("LIBRARY")
+        DrawerDivider("Library")
         DrawerItem("Songs", SaturnIcons.AudioFile, trackCount.toString(), selectedAction == DrawerAction.SONGS) { onSelect(DrawerAction.SONGS) }
         DrawerItem("Albums", SaturnIcons.Album, null, selectedAction == DrawerAction.ALBUMS) { onSelect(DrawerAction.ALBUMS) }
         DrawerItem("Artists", SaturnIcons.Artist, null, selectedAction == DrawerAction.ARTISTS) { onSelect(DrawerAction.ARTISTS) }
@@ -266,19 +294,19 @@ fun SaturnDrawerContent(
         DrawerItem("Recently played", SaturnIcons.Timer, null, selectedAction == DrawerAction.RECENTLY_PLAYED) { onSelect(DrawerAction.RECENTLY_PLAYED) }
         DrawerItem("Most played", SaturnIcons.Star, null, selectedAction == DrawerAction.MOST_PLAYED) { onSelect(DrawerAction.MOST_PLAYED) }
 
-        DrawerDivider("SOUND")
+        DrawerDivider("Sound")
         DrawerItem("Equalizer", SaturnIcons.Equalizer, null, selectedAction == DrawerAction.EQUALIZER) { onSelect(DrawerAction.EQUALIZER) }
         DrawerItem("Signature", SaturnIcons.Sparkles, null, selectedAction == DrawerAction.SIGNATURE) { onSelect(DrawerAction.SIGNATURE) }
         DrawerItem("Effects", SaturnIcons.Sliders, null, selectedAction == DrawerAction.EFFECTS) { onSelect(DrawerAction.EFFECTS) }
         DrawerItem("Output profiles", SaturnIcons.Headphones, null, selectedAction == DrawerAction.OUTPUT_PROFILES) { onSelect(DrawerAction.OUTPUT_PROFILES) }
 
-        DrawerDivider("TOOLS")
+        DrawerDivider("Tools")
         DrawerItem("Sleep timer", SaturnIcons.Timer, null, selectedAction == DrawerAction.SLEEP_TIMER) { onSelect(DrawerAction.SLEEP_TIMER) }
         DrawerItem("Wi-Fi transfer", SaturnIcons.Wifi, wifiAddress, selectedAction == DrawerAction.WIFI_TRANSFER) { onSelect(DrawerAction.WIFI_TRANSFER) }
         DrawerItem("Scan library", SaturnIcons.Scan, null, selectedAction == DrawerAction.SCAN_LIBRARY) { onSelect(DrawerAction.SCAN_LIBRARY) }
         DrawerItem("Backup / Restore", SaturnIcons.Backup, null, selectedAction == DrawerAction.BACKUP_RESTORE) { onSelect(DrawerAction.BACKUP_RESTORE) }
 
-        DrawerDivider("APP")
+        DrawerDivider("App")
         DrawerItem("Settings", SaturnIcons.Settings, null, selectedAction == DrawerAction.SETTINGS) { onSelect(DrawerAction.SETTINGS) }
         DrawerItem("About", SaturnIcons.Info, null, selectedAction == DrawerAction.ABOUT) { onSelect(DrawerAction.ABOUT) }
         DrawerItem("Quit", SaturnIcons.Power, null, false) { onSelect(DrawerAction.QUIT) }
@@ -296,7 +324,13 @@ private fun DrawerDivider(title: String) {
                 .background(palette.outline.copy(alpha = 0.45f))
         )
         Spacer(Modifier.height(10.dp))
-        Text(title, style = SaturnType.LabelCaps, color = palette.textTertiary, modifier = Modifier.padding(start = 8.dp))
+        Text(
+            title,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Medium,
+            color = palette.textTertiary,
+            modifier = Modifier.padding(start = 8.dp)
+        )
     }
 }
 
@@ -309,15 +343,16 @@ private fun DrawerItem(
     onClick: () -> Unit
 ) {
     val palette = SaturnTheme.palette
+    val shape = RoundedCornerShape(12.dp)
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .height(44.dp)
+            .height(46.dp)
             .then(
                 if (selected) Modifier.glass(cornerRadius = 12.dp, selected = true, glowActive = false)
-                else Modifier.clip(RoundedCornerShape(12.dp))
+                else Modifier.clip(shape)
             )
-            .clickable(onClick = onClick)
+            .saturnClickable(shape = shape, onClick = onClick)
             .padding(end = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -338,7 +373,7 @@ private fun DrawerItem(
         Spacer(Modifier.width(12.dp))
         Text(
             text = label,
-            style = SaturnType.BodyMedium,
+            fontSize = 15.sp,
             color = if (selected) palette.textPrimary else palette.textTitle,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
@@ -355,7 +390,33 @@ private fun DrawerItem(
     }
 }
 
-/** Glass "More" bottom sheet grid (docs/NAV_UI_SPLASH.md §3.2). */
+@Composable
+private fun SaturnModalScrimDialog(
+    onDismiss: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .fillMaxHeight()
+                .background(Color.Black.copy(alpha = 0.56f))
+                .saturnClickable(onClick = onDismiss)
+                .padding(horizontal = 24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            // Stop backdrop dismissal clicks inside the card
+            Box(modifier = Modifier.saturnClickable(onClick = {})) {
+                content()
+            }
+        }
+    }
+}
+
+/** Glass "More" sheet grid with guaranteed >= 50% dim scrim. */
 @Composable
 fun MoreSheetDialog(
     onDismiss: () -> Unit,
@@ -375,49 +436,56 @@ fun MoreSheetDialog(
         DrawerAction.ABOUT to Pair("About", SaturnIcons.Info)
     )
 
-    Dialog(onDismissRequest = onDismiss) {
-        GlassPanel(
-            modifier = Modifier.fillMaxWidth(),
-            cornerRadius = SaturnShape.PanelRadius,
-            contentPadding = 16.dp
+    SaturnModalScrimDialog(onDismiss = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(SaturnShape.PanelRadius))
+                .background(
+                    Brush.verticalGradient(
+                        listOf(palette.surfaceRaised.copy(alpha = 0.97f), palette.base.copy(alpha = 0.99f))
+                    )
+                )
+                .border(1.dp, palette.strokeStart, RoundedCornerShape(SaturnShape.PanelRadius))
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("MORE", style = SaturnType.LabelCaps, color = palette.textTertiary)
-                    GlassIconButton(size = 32.dp, onClick = onDismiss, contentDescription = "Close more menu") {
-                        Icon(SaturnIcons.Close, contentDescription = null, tint = palette.textSecondary, modifier = Modifier.size(16.dp))
-                    }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("More", style = SaturnType.Title, color = palette.textPrimary)
+                GlassIconButton(size = 34.dp, onClick = onDismiss, contentDescription = "Close more menu") {
+                    Icon(SaturnIcons.Close, contentDescription = null, tint = palette.textSecondary, modifier = Modifier.size(16.dp))
                 }
-                items.chunked(2).forEach { pair ->
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        pair.forEach { (action, meta) ->
-                            GlassPanel(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clickable {
-                                        onDismiss()
-                                        onSelect(action)
-                                    },
-                                cornerRadius = 16.dp,
-                                contentPadding = 12.dp
+            }
+            items.chunked(2).forEach { pair ->
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    pair.forEach { (action, meta) ->
+                        val cardShape = RoundedCornerShape(16.dp)
+                        GlassPanel(
+                            modifier = Modifier
+                                .weight(1f)
+                                .saturnClickable(shape = cardShape, haptic = true) {
+                                    onDismiss()
+                                    onSelect(action)
+                                },
+                            cornerRadius = 16.dp,
+                            contentPadding = 13.dp
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Icon(meta.second, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(18.dp))
-                                    Text(
-                                        text = meta.first,
-                                        style = SaturnType.BodyMedium,
-                                        color = palette.textPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                                Icon(meta.second, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(18.dp))
+                                Text(
+                                    text = meta.first,
+                                    style = SaturnType.BodyMedium,
+                                    color = palette.textPrimary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }
@@ -439,30 +507,40 @@ fun MiniPlayerSoundPopover(
     onDismiss: () -> Unit
 ) {
     val palette = SaturnTheme.palette
-    Dialog(onDismissRequest = onDismiss) {
-        GlassPanel(modifier = Modifier.fillMaxWidth(), cornerRadius = SaturnShape.PanelRadius, contentPadding = 18.dp) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("QUICK SOUND", style = SaturnType.LabelCaps, color = palette.textTertiary)
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                    Text("Output", style = SaturnType.Body, color = palette.textSecondary)
-                    Text(outputClass.label, style = SaturnType.BodyMedium, color = palette.textPrimary)
-                }
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GlassChip(
-                        text = if (abBypass) "A/B: Bypass" else "A/B: Signature",
-                        selected = !abBypass,
-                        onClick = onToggleAb,
-                        modifier = Modifier.weight(1f)
+    SaturnModalScrimDialog(onDismiss = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(SaturnShape.PanelRadius))
+                .background(
+                    Brush.verticalGradient(
+                        listOf(palette.surfaceRaised.copy(alpha = 0.97f), palette.base.copy(alpha = 0.99f))
                     )
-                    GlassChip(
-                        text = if (signatureActive) "Re-apply" else "Apply Sig",
-                        selected = signatureActive,
-                        onClick = { onApplySignature(); onDismiss() },
-                        modifier = Modifier.weight(1f)
-                    )
-                }
-                GlassChip(text = "Open Sound Studio", selected = false, onClick = { onDismiss(); onOpenSound() })
+                )
+                .border(1.dp, palette.strokeStart, RoundedCornerShape(SaturnShape.PanelRadius))
+                .padding(18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text("Quick sound", style = SaturnType.Title, color = palette.textPrimary)
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Output", style = SaturnType.Body, color = palette.textSecondary)
+                Text(outputClass.label, style = SaturnType.BodyMedium, color = palette.textPrimary)
             }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                GlassChip(
+                    text = if (abBypass) "A/B: Bypass" else "A/B: Signature",
+                    selected = !abBypass,
+                    onClick = onToggleAb,
+                    modifier = Modifier.weight(1f)
+                )
+                GlassChip(
+                    text = if (signatureActive) "Re-apply" else "Apply Sig",
+                    selected = signatureActive,
+                    onClick = { onApplySignature(); onDismiss() },
+                    modifier = Modifier.weight(1f)
+                )
+            }
+            GlassChip(text = "Open Sound Studio", selected = false, onClick = { onDismiss(); onOpenSound() })
         }
     }
 }
@@ -474,26 +552,36 @@ fun QuitConfirmDialog(
     onConfirmQuit: () -> Unit
 ) {
     val palette = SaturnTheme.palette
-    Dialog(onDismissRequest = onCancel) {
-        GlassPanel(modifier = Modifier.fillMaxWidth(), cornerRadius = SaturnShape.PanelRadius, contentPadding = 20.dp) {
-            Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text("QUIT SATURN", style = SaturnType.LabelCaps, color = palette.textTertiary)
-                Text(
-                    "Stop playback and shut down the audio service?",
-                    style = SaturnType.Body,
-                    color = palette.textSecondary
+    SaturnModalScrimDialog(onDismiss = onCancel) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(SaturnShape.PanelRadius))
+                .background(
+                    Brush.verticalGradient(
+                        listOf(palette.surfaceRaised.copy(alpha = 0.97f), palette.base.copy(alpha = 0.99f))
+                    )
                 )
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                    GlassChip("Cancel", selected = false, onClick = onCancel)
-                    Spacer(Modifier.width(10.dp))
-                    GlassChip("Quit", selected = true, onClick = onConfirmQuit)
-                }
+                .border(1.dp, palette.strokeStart, RoundedCornerShape(SaturnShape.PanelRadius))
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text("Quit Saturn", style = SaturnType.Title, color = palette.textPrimary)
+            Text(
+                "Stop playback and shut down the audio service?",
+                style = SaturnType.Body,
+                color = palette.textSecondary
+            )
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                GlassChip("Cancel", selected = false, onClick = onCancel)
+                Spacer(Modifier.width(10.dp))
+                GlassChip("Quit", selected = true, onClick = onConfirmQuit)
             }
         }
     }
 }
 
-/** Simple glass info dialog for tools not yet wired to a dedicated server screen. */
+/** Simple glass info dialog with >= 50% dim scrim. */
 @Composable
 fun GlassInfoDialog(
     title: String,
@@ -503,17 +591,28 @@ fun GlassInfoDialog(
     onAction: (() -> Unit)? = null
 ) {
     val palette = SaturnTheme.palette
-    Dialog(onDismissRequest = onDismiss) {
-        GlassPanel(modifier = Modifier.fillMaxWidth(), cornerRadius = SaturnShape.PanelRadius, contentPadding = 20.dp) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                SaturnMark(size = 84.dp, animated = true, contentDescription = null)
-                Text(title.uppercase(), style = SaturnType.LabelCaps, color = palette.textTertiary)
-                Text(body, style = SaturnType.Body, color = palette.textSecondary, textAlign = TextAlign.Center)
-                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    GlassChip("Close", selected = false, onClick = onDismiss)
-                    if (actionLabel != null && onAction != null) {
-                        GlassChip(actionLabel, selected = true, onClick = { onAction(); onDismiss() })
-                    }
+    SaturnModalScrimDialog(onDismiss = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(SaturnShape.PanelRadius))
+                .background(
+                    Brush.verticalGradient(
+                        listOf(palette.surfaceRaised.copy(alpha = 0.97f), palette.base.copy(alpha = 0.99f))
+                    )
+                )
+                .border(1.dp, palette.strokeStart, RoundedCornerShape(SaturnShape.PanelRadius))
+                .padding(20.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            SaturnMark(size = 84.dp, animated = true, contentDescription = null)
+            Text(title, style = SaturnType.Title, color = palette.textPrimary)
+            Text(body, style = SaturnType.Body, color = palette.textSecondary, textAlign = TextAlign.Center)
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                GlassChip("Close", selected = false, onClick = onDismiss)
+                if (actionLabel != null && onAction != null) {
+                    GlassChip(actionLabel, selected = true, onClick = { onAction(); onDismiss() })
                 }
             }
         }

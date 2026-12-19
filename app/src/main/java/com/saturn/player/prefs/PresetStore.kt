@@ -66,6 +66,8 @@ class PresetStore(private val context: Context) {
         private val K_ACTIVE_EQ_SLOT = intPreferencesKey("active_eq_slot")
         private val K_OUTPUT_CLASS_OVERRIDE = intPreferencesKey("output_class_override")
         private val K_EXTENDED_SETTINGS_JSON = stringPreferencesKey("extended_settings_json")
+        private val K_REACTED_TRACK_IDS = stringPreferencesKey("reacted_track_ids_json")
+        private val K_EFFECTS_SEEDED = booleanPreferencesKey("effects_defaults_seeded")
 
         val TAG_CHARSETS = listOf(
             "UTF-8", "ISO-8859-1", "Windows-1252", "Windows-1251",
@@ -358,6 +360,7 @@ class PresetStore(private val context: Context) {
             nativeSampleRateEnabled = ext.optBoolean("nativeSr", true),
             dsdTargetRateHz = ext.optInt("dsdRate", 88200),
             safeStartVolume = ext.optDouble("safeVol", 0.2).toFloat().coerceIn(0.05f, 0.8f),
+            tuneGuardEnabled = ext.optBoolean("tuneGuard", true),
             minTrackLengthSec = ext.optInt("minLenSec", 10),
             hideShortFiles = ext.optBoolean("hideShort", true),
             librarySortDefault = ext.optInt("libSort", 0),
@@ -423,6 +426,35 @@ class PresetStore(private val context: Context) {
         p[K_OUTPUT_CLASS_OVERRIDE] ?: -1 // -1 = auto
     }
 
+    val reactedTrackIdsFlow: Flow<Set<Long>> = context.saturnDataStore.data.map { p ->
+        val raw = p[K_REACTED_TRACK_IDS].orEmpty()
+        if (raw.isBlank()) return@map emptySet()
+        runCatching {
+            val arr = JSONArray(raw)
+            buildSet {
+                for (i in 0 until arr.length()) add(arr.optLong(i))
+            }
+        }.getOrDefault(emptySet())
+    }
+
+    val effectsDefaultsSeededFlow: Flow<Boolean> = context.saturnDataStore.data.map { p ->
+        p[K_EFFECTS_SEEDED] ?: false
+    }
+
+    suspend fun setReactedTrackIds(ids: Set<Long>) {
+        val arr = JSONArray()
+        ids.forEach { arr.put(it) }
+        context.saturnDataStore.edit { p ->
+            p[K_REACTED_TRACK_IDS] = arr.toString()
+        }
+    }
+
+    suspend fun setEffectsDefaultsSeeded(seeded: Boolean) {
+        context.saturnDataStore.edit { p ->
+            p[K_EFFECTS_SEEDED] = seeded
+        }
+    }
+
     suspend fun updateSettings(transform: (AppSettings) -> AppSettings) {
         val current = settingsFlow.first()
         val next = transform(current)
@@ -447,6 +479,7 @@ class PresetStore(private val context: Context) {
             put("nativeSr", next.nativeSampleRateEnabled)
             put("dsdRate", next.dsdTargetRateHz)
             put("safeVol", next.safeStartVolume.toDouble())
+            put("tuneGuard", next.tuneGuardEnabled)
             put("minLenSec", next.minTrackLengthSec)
             put("hideShort", next.hideShortFiles)
             put("libSort", next.librarySortDefault)

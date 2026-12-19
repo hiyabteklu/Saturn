@@ -1,29 +1,26 @@
 package com.saturn.player.ui.screens
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -32,10 +29,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -46,18 +40,22 @@ import com.saturn.player.data.RepeatMode
 import com.saturn.player.data.Track
 import com.saturn.player.ui.DspParamSnapshot
 import com.saturn.player.ui.EngineTelemetry
+import com.saturn.player.ui.GuardHint
+import com.saturn.player.ui.GuardHintState
 import com.saturn.player.ui.components.AlbumArtThumb
 import com.saturn.player.ui.components.GlassChip
 import com.saturn.player.ui.components.GlassIconButton
 import com.saturn.player.ui.components.GlassPanel
 import com.saturn.player.ui.components.GlassSlider
 import com.saturn.player.ui.components.RotaryKnob
+import com.saturn.player.ui.components.SaturnHero
 import com.saturn.player.ui.components.SpectrumView
 import com.saturn.player.ui.components.TrackRow
 import com.saturn.player.ui.components.TransportButtons
 import com.saturn.player.ui.components.formatSec
-import com.saturn.player.ui.components.glass
+import com.saturn.player.ui.components.saturnClickable
 import com.saturn.player.ui.icons.SaturnIcons
+import com.saturn.player.ui.theme.Motion
 import com.saturn.player.ui.theme.SaturnShape
 import com.saturn.player.ui.theme.SaturnSpace
 import com.saturn.player.ui.theme.SaturnTheme
@@ -85,6 +83,9 @@ fun NowPlayingScreen(
     abLoop: Pair<Double, Double>,
     dsp: DspParamSnapshot,
     defaultSleepMinutes: Int,
+    reactedTrackIds: Set<Long> = emptySet(),
+    guardHint: GuardHintState? = null,
+    energy: () -> Float = { 0f },
     readSpectrum: (FloatArray) -> Int,
     onTogglePlayPause: () -> Unit,
     onNext: () -> Unit,
@@ -93,6 +94,9 @@ fun NowPlayingScreen(
     onToggleShuffle: () -> Unit,
     onCycleRepeat: () -> Unit,
     onToggleFavourite: (Track) -> Unit,
+    onToggleReaction: (Long) -> Unit = {},
+    onDismissGuardHint: () -> Unit = {},
+    onApplyGuardFix: () -> Unit = {},
     onJumpQueue: (Int) -> Unit,
     onRemoveQueue: (Int) -> Unit,
     onSetSpeed: (Float) -> Unit,
@@ -157,46 +161,44 @@ fun NowPlayingScreen(
             }
         }
 
-        Spacer(Modifier.height(SaturnSpace.md))
+        GuardHint(
+            hint = guardHint,
+            onDismiss = onDismissGuardHint,
+            onFix = onApplyGuardFix,
+            modifier = Modifier.padding(top = 8.dp)
+        )
 
-        // Square art (88% width) on glass frame with faint reflection
-        BoxWithConstraints(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-            val artSize = (maxWidth * 0.86f).coerceAtMost(330.dp)
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                GlassPanel(
-                    modifier = Modifier.size(artSize + 12.dp),
-                    cornerRadius = SaturnShape.ArtRadius + 4.dp,
-                    contentPadding = 6.dp
-                ) {
-                    AlbumArtThumb(
-                        artUri = track?.artUri,
-                        size = artSize,
-                        cornerRadius = SaturnShape.ArtRadius
-                    )
-                }
-                // Faint mirrored reflection strip
-                Box(
-                    modifier = Modifier
-                        .size(width = artSize * 0.92f, height = 14.dp)
-                        .alpha(0.35f)
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(palette.textSecondary.copy(alpha = 0.22f), Color.Transparent)
-                            ),
-                            RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp)
-                        )
-                )
-            }
+        Spacer(Modifier.height(SaturnSpace.sm))
+
+        // Rotating pure-vector SaturnHero centerpiece (U7)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(vertical = 6.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            SaturnHero(
+                isPlaying = isPlaying,
+                energy = energy,
+                modifier = Modifier.fillMaxWidth(0.76f)
+            )
         }
 
         Spacer(Modifier.height(SaturnSpace.md))
 
-        // Title, Artist & Favourite
+        // Crisp 48 dp album thumbnail + Title/Artist + separate Favourite Star & Reaction Heart
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
+            AlbumArtThumb(
+                artUri = track?.artUri,
+                trackId = track?.id ?: 0L,
+                title = track?.title ?: "Saturn",
+                size = 48.dp,
+                cornerRadius = 12.dp
+            )
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = track?.title ?: "Nothing Playing",
@@ -214,17 +216,46 @@ fun NowPlayingScreen(
                 )
             }
             if (track != null) {
+                val reacted = track.id in reactedTrackIds
+                val heartPop = remember { Animatable(1f) }
+                LaunchedEffect(reacted) {
+                    if (reacted) {
+                        heartPop.snapTo(1f)
+                        heartPop.animateTo(1.25f, tween(90))
+                        heartPop.animateTo(1f, Motion.PopSpring)
+                    } else {
+                        heartPop.snapTo(1f)
+                    }
+                }
                 GlassIconButton(
-                    size = 42.dp,
+                    size = 48.dp,
                     active = track.isFavourite,
                     onClick = { onToggleFavourite(track) },
                     contentDescription = if (track.isFavourite) "Remove favourite" else "Add favourite"
                 ) {
                     Icon(
-                        imageVector = if (track.isFavourite) SaturnIcons.HeartFilled else SaturnIcons.Heart,
+                        imageVector = if (track.isFavourite) SaturnIcons.StarFilled else SaturnIcons.Star,
                         contentDescription = null,
                         tint = if (track.isFavourite) palette.textPrimary else palette.textTertiary,
                         modifier = Modifier.size(19.dp)
+                    )
+                }
+                GlassIconButton(
+                    size = 48.dp,
+                    active = reacted,
+                    onClick = { onToggleReaction(track.id) },
+                    contentDescription = if (reacted) "Remove heart reaction" else "Heart track"
+                ) {
+                    Icon(
+                        imageVector = if (reacted) SaturnIcons.HeartFilled else SaturnIcons.Heart,
+                        contentDescription = null,
+                        tint = if (reacted) palette.textPrimary else palette.textTertiary,
+                        modifier = Modifier
+                            .size(19.dp)
+                            .graphicsLayer {
+                                scaleX = heartPop.value
+                                scaleY = heartPop.value
+                            }
                     )
                 }
             }
@@ -241,7 +272,12 @@ fun NowPlayingScreen(
             if (track != null) {
                 GlassChip(text = track.formatLabel, selected = false, onClick = {})
             }
-            val anyDsp = dsp.enhancementEnabled && (dsp.clarityEnabled || dsp.subBassEnabled || dsp.spatialEnabled || dsp.dynamicsEnabled || dsp.convolverEnabled || dsp.eqEnabled)
+            val anyDsp = dsp.enhancementEnabled && (
+                dsp.powerEnabled || dsp.spatialSuiteEnabled || dsp.crystalEnabled ||
+                    dsp.reverbEnabled || dsp.agcEnabled || dsp.clarityEnabled ||
+                    dsp.subBassEnabled || dsp.spatialEnabled || dsp.dynamicsEnabled ||
+                    dsp.convolverEnabled || dsp.eqEnabled
+                )
             GlassChip(text = if (anyDsp) "Enhanced" else "Direct", selected = anyDsp, onClick = {
                 onSetParam(ParamId.ENHANCEMENT_ENABLED, if (dsp.enhancementEnabled) 0f else 1f)
             })
@@ -366,7 +402,7 @@ fun NowPlayingScreen(
                         text = if (sheetExpanded) "HIDE" else "OPEN",
                         style = SaturnType.LabelCaps,
                         color = palette.textTertiary,
-                        modifier = Modifier.clickable { sheetExpanded = !sheetExpanded }.padding(4.dp)
+                        modifier = Modifier.saturnClickable(shape = CircleShape) { sheetExpanded = !sheetExpanded }.padding(6.dp)
                     )
                 }
 
@@ -388,7 +424,7 @@ fun NowPlayingScreen(
                                                     SaturnIcons.Close,
                                                     contentDescription = "Remove ${item.title}",
                                                     tint = palette.textTertiary,
-                                                    modifier = Modifier.size(16.dp).clickable { onRemoveQueue(idx) }
+                                                    modifier = Modifier.size(20.dp).saturnClickable(shape = CircleShape) { onRemoveQueue(idx) }
                                                 )
                                             }
                                         )
@@ -417,7 +453,7 @@ fun NowPlayingScreen(
                                             text = lyrics[i].text.ifBlank { "…" },
                                             style = if (isCur) SaturnType.Title else SaturnType.Body,
                                             color = if (isCur) palette.textPrimary else palette.textTertiary,
-                                            modifier = Modifier.fillMaxWidth().clickable { onSeekMs(lyrics[i].timeMs) }
+                                            modifier = Modifier.fillMaxWidth().saturnClickable { onSeekMs(lyrics[i].timeMs) }
                                         )
                                     }
                                 }

@@ -1,6 +1,5 @@
 package com.saturn.player.ui.screens
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,6 +14,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
@@ -39,6 +39,8 @@ import com.saturn.player.prefs.PresetStore
 import com.saturn.player.prefs.SoundPreset
 import com.saturn.player.ui.DspParamSnapshot
 import com.saturn.player.ui.EngineTelemetry
+import com.saturn.player.ui.GuardHint
+import com.saturn.player.ui.GuardHintState
 import com.saturn.player.ui.components.ChainNode
 import com.saturn.player.ui.components.ChainStrip
 import com.saturn.player.ui.components.EqBandState
@@ -50,6 +52,7 @@ import com.saturn.player.ui.components.GlassSwitch
 import com.saturn.player.ui.components.MeterView
 import com.saturn.player.ui.components.RotaryKnob
 import com.saturn.player.ui.components.glass
+import com.saturn.player.ui.components.saturnClickable
 import com.saturn.player.ui.icons.SaturnIcons
 import com.saturn.player.ui.theme.SaturnShape
 import com.saturn.player.ui.theme.SaturnSpace
@@ -77,6 +80,9 @@ fun SoundScreen(
     activePresetId: String,
     userPresets: List<SoundPreset>,
     irLoaded: Boolean,
+    guardHint: GuardHintState? = null,
+    onDismissGuardHint: () -> Unit = {},
+    onApplyGuardFix: () -> Unit = {},
     readSpectrum: (FloatArray) -> Int,
     sampleEqCurve: (FloatArray, FloatArray) -> Unit,
     onSetParam: (ParamId, Float) -> Unit,
@@ -161,6 +167,12 @@ fun SoundScreen(
                 onClick = { showPresets = true }
             )
         }
+
+        GuardHint(
+            hint = guardHint,
+            onDismiss = onDismissGuardHint,
+            onFix = onApplyGuardFix
+        )
 
         // Signal-order ChainStrip
         ChainStrip(
@@ -533,10 +545,10 @@ fun SoundScreen(
                                 "RESET FLAT",
                                 style = SaturnType.LabelCaps,
                                 color = palette.textPrimary,
-                                modifier = Modifier.clickable {
+                                modifier = Modifier.saturnClickable(shape = RoundedCornerShape(8.dp)) {
                                     for (i in paramBands.indices) paramBands[i] = paramBands[i].copy(gainDb = 0f)
                                     onResetEqFlat()
-                                }
+                                }.padding(horizontal = 6.dp, vertical = 4.dp)
                             )
                         }
                         freqs.forEachIndexed { i, f ->
@@ -879,7 +891,7 @@ fun SoundScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .glass(cornerRadius = 14.dp, selected = cls == activeOutputClass)
-                                .clickable {
+                                .saturnClickable(shape = RoundedCornerShape(14.dp)) {
                                     onSelectOutputClass(cls)
                                     showOutputPicker = false
                                 }
@@ -911,7 +923,7 @@ fun SoundScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .glass(cornerRadius = 12.dp, selected = idx == currentSlot.presetIndex)
-                                .clickable {
+                                .saturnClickable(shape = RoundedCornerShape(12.dp)) {
                                     onApplyEqPreset(idx)
                                     showEqPresetPicker = false
                                 }
@@ -941,7 +953,7 @@ fun SoundScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .glass(cornerRadius = 14.dp, selected = p.id == activePresetId)
-                                .clickable {
+                                .saturnClickable(shape = RoundedCornerShape(14.dp)) {
                                     onApplyPreset(p)
                                     showPresets = false
                                 }
@@ -955,7 +967,7 @@ fun SoundScreen(
                                     SaturnIcons.Trash,
                                     contentDescription = "Delete ${p.name}",
                                     tint = palette.danger,
-                                    modifier = Modifier.size(16.dp).clickable { onDeletePreset(p.id) }
+                                    modifier = Modifier.size(18.dp).saturnClickable(shape = RoundedCornerShape(6.dp)) { onDeletePreset(p.id) }
                                 )
                             } else if (p.id == activePresetId) {
                                 Icon(SaturnIcons.Check, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(16.dp))
@@ -1038,10 +1050,10 @@ private fun SignatureEngineCard(
                 modeRow()
             }
             Text(
-                text = if (expanded) "HIDE ADVANCED" else "ADVANCED CONTROLS",
-                style = SaturnType.LabelCaps,
+                text = if (expanded) "Hide advanced" else "Advanced controls",
+                style = SaturnType.Caption,
                 color = palette.textSecondary,
-                modifier = Modifier.clickable { onToggleExpand() }
+                modifier = Modifier.saturnClickable(shape = RoundedCornerShape(8.dp)) { onToggleExpand() }.padding(vertical = 4.dp)
             )
             if (expanded) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

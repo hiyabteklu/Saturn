@@ -44,8 +44,12 @@ import com.saturn.player.ui.components.AlbumArtThumb
 import com.saturn.player.ui.components.GlassChip
 import com.saturn.player.ui.components.GlassIconButton
 import com.saturn.player.ui.components.GlassPanel
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.window.DialogProperties
 import com.saturn.player.ui.components.TrackRow
 import com.saturn.player.ui.components.glass
+import com.saturn.player.ui.components.saturnClickable
 import com.saturn.player.ui.icons.SaturnIcons
 import com.saturn.player.ui.theme.SaturnShape
 import com.saturn.player.ui.theme.SaturnSpace
@@ -162,7 +166,7 @@ fun LibraryScreen(
                             imageVector = SaturnIcons.Close,
                             contentDescription = "Clear search",
                             tint = palette.textSecondary,
-                            modifier = Modifier.size(18.dp).clickable { query = "" }
+                            modifier = Modifier.size(20.dp).saturnClickable(shape = RoundedCornerShape(8.dp)) { query = "" }
                         )
                     }
                     }
@@ -214,8 +218,8 @@ fun LibraryScreen(
                                                     contentDescription = "Add ${track.title} to queue",
                                                     tint = palette.textTertiary,
                                                     modifier = Modifier
-                                                        .size(20.dp)
-                                                        .clickable { onEnqueue(track) }
+                                                        .size(22.dp)
+                                                        .saturnClickable(shape = RoundedCornerShape(8.dp)) { onEnqueue(track) }
                                                 )
                                             }
                                         )
@@ -238,7 +242,7 @@ fun LibraryScreen(
                                                 style = SaturnType.LabelCaps,
                                                 color = palette.textTertiary,
                                                 modifier = Modifier
-                                                    .clickable {
+                                                    .saturnClickable(shape = RoundedCornerShape(6.dp)) {
                                                         alphaBuckets[letter]?.let { idx ->
                                                             scope.launch { listState.scrollToItem(idx) }
                                                         }
@@ -399,33 +403,58 @@ fun LibraryScreen(
 
     if (showCreatePlaylist) {
         var name by remember { mutableStateOf("") }
-        Dialog(onDismissRequest = { showCreatePlaylist = false }) {
-            GlassPanel(modifier = Modifier.fillMaxWidth(), cornerRadius = SaturnShape.PanelRadius) {
-                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                    Text("NEW PLAYLIST", style = SaturnType.LabelCaps, color = palette.textTertiary)
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .glass(cornerRadius = 14.dp)
-                            .padding(horizontal = 14.dp, vertical = 12.dp)
-                    ) {
-                        if (name.isEmpty()) Text("Playlist name", style = SaturnType.Body, color = palette.textTertiary)
-                        BasicTextField(
-                            value = name,
-                            onValueChange = { name = it },
-                            singleLine = true,
-                            textStyle = SaturnType.Body.copy(color = palette.textPrimary),
-                            cursorBrush = SolidColor(palette.textPrimary),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        GlassChip("Cancel", selected = false, onClick = { showCreatePlaylist = false })
-                        Spacer(Modifier.width(8.dp))
-                        GlassChip("Create", selected = true, onClick = {
-                            if (name.isNotBlank()) onCreatePlaylist(name)
-                            showCreatePlaylist = false
-                        })
+        Dialog(
+            onDismissRequest = { showCreatePlaylist = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.56f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { showCreatePlaylist = false }
+                    )
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                GlassPanel(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        ),
+                    cornerRadius = SaturnShape.PanelRadius
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                        Text("New playlist", style = SaturnType.Title, color = palette.textPrimary)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .glass(cornerRadius = 14.dp)
+                                .padding(horizontal = 14.dp, vertical = 12.dp)
+                        ) {
+                            if (name.isEmpty()) Text("Playlist name", style = SaturnType.Body, color = palette.textTertiary)
+                            BasicTextField(
+                                value = name,
+                                onValueChange = { name = it },
+                                singleLine = true,
+                                textStyle = SaturnType.Body.copy(color = palette.textPrimary),
+                                cursorBrush = SolidColor(palette.textPrimary),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+                            GlassChip("Cancel", selected = false, onClick = { showCreatePlaylist = false })
+                            Spacer(Modifier.width(8.dp))
+                            GlassChip("Create", selected = true, onClick = {
+                                if (name.isNotBlank()) onCreatePlaylist(name)
+                                showCreatePlaylist = false
+                            })
+                        }
                     }
                 }
             }
@@ -446,7 +475,7 @@ private fun GroupRow(
         modifier = Modifier
             .fillMaxWidth()
             .glass(cornerRadius = 18.dp)
-            .clickable(onClick = onClick)
+            .saturnClickable(shape = RoundedCornerShape(18.dp), onClick = onClick)
             .padding(12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)

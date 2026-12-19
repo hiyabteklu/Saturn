@@ -44,51 +44,6 @@ import com.saturn.player.ui.theme.SaturnTheme
 import com.saturn.player.ui.theme.SaturnType
 import java.util.Locale
 
-/** First-run permission onboarding screen in Silver + Navy Glass. */
-@Composable
-fun OnboardingScreen(
-    onGrantPermissions: () -> Unit,
-    onContinueWithout: () -> Unit
-) {
-    val palette = SaturnTheme.palette
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(SaturnSpace.xl),
-        contentAlignment = Alignment.Center
-    ) {
-        GlassPanel(modifier = Modifier.fillMaxWidth(), cornerRadius = SaturnShape.PanelRadius, contentPadding = 24.dp) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(16.dp)
-            ) {
-                com.saturn.player.ui.components.SaturnMark(
-                    size = 152.dp,
-                    animated = true,
-                    contentDescription = "Saturn"
-                )
-                Text("SATURN", style = SaturnType.TitleLarge, color = palette.textPrimary)
-                Text(
-                    "High-precision float32 stereo audio engine with 20-band EQ, Clarity, Sub Bass, Spatial, Dynamics, and Room convolution.",
-                    style = SaturnType.Body,
-                    color = palette.textSecondary,
-                    textAlign = TextAlign.Center
-                )
-                Text(
-                    "Grant audio library access so Saturn can index your local music files, plus notification access for media controls.",
-                    style = SaturnType.Caption,
-                    color = palette.textTertiary,
-                    textAlign = TextAlign.Center
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    GlassChip("Skip", selected = false, onClick = onContinueWithout)
-                    GlassChip("Allow & Scan", selected = true, onClick = onGrantPermissions)
-                }
-            }
-        }
-    }
-}
-
 /** Distraction-free Car Mode: huge glass transport buttons, art, title only (docs/DESIGN.md §7). */
 @Composable
 fun CarModeScreen(

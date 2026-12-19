@@ -29,6 +29,8 @@ import com.saturn.player.ui.components.AlbumArtThumb
 import com.saturn.player.ui.components.GlassChip
 import com.saturn.player.ui.components.GlassIconButton
 import com.saturn.player.ui.components.GlassPanel
+import androidx.compose.foundation.shape.RoundedCornerShape
+import com.saturn.player.ui.components.saturnClickable
 import com.saturn.player.ui.icons.SaturnIcons
 import com.saturn.player.ui.theme.SaturnShape
 import com.saturn.player.ui.theme.SaturnSpace
@@ -104,7 +106,7 @@ fun HomeScreen(
                 GlassPanel(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable(onClick = onOpenNowPlaying),
+                        .saturnClickable(shape = RoundedCornerShape(SaturnShape.PanelRadius), bigCard = true, onClick = onOpenNowPlaying),
                     cornerRadius = SaturnShape.PanelRadius,
                     selected = true,
                     glowActive = isPlaying
@@ -218,7 +220,9 @@ fun HomeScreen(
             Spacer(Modifier.height(10.dp))
             if (playlists.isEmpty()) {
                 GlassPanel(
-                    modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenLibrary),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .saturnClickable(shape = RoundedCornerShape(SaturnShape.PanelRadius), onClick = onOpenLibrary),
                     cornerRadius = SaturnShape.PanelRadius
                 ) {
                     Text(
@@ -233,7 +237,7 @@ fun HomeScreen(
                         GlassPanel(
                             modifier = Modifier
                                 .width(152.dp)
-                                .clickable { onOpenPlaylist(pl) },
+                                .saturnClickable(shape = RoundedCornerShape(20.dp), bigCard = true) { onOpenPlaylist(pl) },
                             cornerRadius = 20.dp,
                             contentPadding = 12.dp
                         ) {
@@ -287,7 +291,7 @@ private fun ArtCaptionCard(
     GlassPanel(
         modifier = Modifier
             .width(152.dp)
-            .clickable(onClick = onClick),
+            .saturnClickable(shape = RoundedCornerShape(22.dp), bigCard = true, onClick = onClick),
         cornerRadius = 22.dp,
         contentPadding = 6.dp
     ) {

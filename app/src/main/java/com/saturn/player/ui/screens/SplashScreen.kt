@@ -9,7 +9,6 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -46,8 +45,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
-import com.saturn.player.R
 import com.saturn.player.ui.components.OrbitLoader
+import com.saturn.player.ui.components.SaturnHero
 import com.saturn.player.ui.theme.SaturnTheme
 import com.saturn.player.ui.theme.SaturnTokens
 import kotlinx.coroutines.delay
@@ -257,16 +256,15 @@ fun SplashScreen(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
-            // Planet mark with diagonal SrcAtop ring light sweep
+            // Pure-vector SaturnHero mark with diagonal SrcAtop ring light sweep
             val breathY = if (reduceMotion) 0f else sin(driftPhase) * 2.dp.value
             val swayDeg = if (reduceMotion) 0f else sin(driftPhase * 0.9f) * 1.5f
-            Image(
-                painter = painterResource(id = R.drawable.saturn_planet),
-                contentDescription = "Saturn",
-                contentScale = ContentScale.Fit,
+            SaturnHero(
+                isPlaying = !reduceMotion,
+                energy = { 0.2f },
+                staticOnly = reduceMotion,
                 modifier = Modifier
-                    .width(280.dp)
-                    .aspectRatio(1400f / 627f)
+                    .width(276.dp)
                     .graphicsLayer {
                         alpha = planetAlpha.value
                         scaleX = planetScale.value
@@ -284,7 +282,7 @@ fun SplashScreen(
                                 brush = Brush.linearGradient(
                                     colors = listOf(
                                         Color.Transparent,
-                                        SaturnTokens.Silver100.copy(alpha = 0.55f),
+                                        SaturnTokens.Silver100.copy(alpha = 0.45f),
                                         Color.Transparent
                                     ),
                                     start = Offset(sx - bandW, 0f),

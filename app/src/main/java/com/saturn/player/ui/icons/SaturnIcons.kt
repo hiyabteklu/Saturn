@@ -334,6 +334,11 @@ object SaturnIcons {
             linePath("M12 3.5 L14.7 9 L20.8 9.9 L16.4 14.2 L17.4 20.2 L12 17.4 L6.6 20.2 L7.6 14.2 L3.2 9.9 L9.3 9 Z")
         }
     }
+    val StarFilled: ImageVector by lazy {
+        strokeIcon("StarFilled") {
+            linePath("M12 3.5 L14.7 9 L20.8 9.9 L16.4 14.2 L17.4 20.2 L12 17.4 L6.6 20.2 L7.6 14.2 L3.2 9.9 L9.3 9 Z", fill = true)
+        }
+    }
     val Scan: ImageVector by lazy {
         strokeIcon("Scan") {
             linePath("M4 9 V5 H8")

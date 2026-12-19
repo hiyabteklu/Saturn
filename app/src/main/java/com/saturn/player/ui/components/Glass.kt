@@ -1,7 +1,6 @@
 package com.saturn.player.ui.components
 
 import android.graphics.Bitmap
-import android.os.Build
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -10,7 +9,6 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -22,7 +20,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
-import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
@@ -32,14 +29,17 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.ImageShader
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.saturn.player.ui.theme.SaturnShape
 import com.saturn.player.ui.theme.SaturnTheme
 import com.saturn.player.ui.theme.SaturnTokens
@@ -48,7 +48,7 @@ import kotlin.math.cos
 import kotlin.math.sin
 import kotlin.random.Random
 
-/** Pre-generated 64x64 monochrome grain noise tile (3% alpha overlay prevents gradient banding). */
+/** Pre-generated 64x64 monochrome grain noise tile cached as a ShaderBrush (single draw call). */
 object SaturnGrain {
     val tile: ImageBitmap by lazy {
         val size = 64
@@ -56,16 +56,21 @@ object SaturnGrain {
         val rng = Random(1337)
         for (i in pixels.indices) {
             val v = rng.nextInt(256)
-            val a = 8 // ~3% alpha
+            val a = 5 // ~2% alpha to eliminate gradient banding without visual noise
             pixels[i] = (a shl 24) or (v shl 16) or (v shl 8) or v
         }
         Bitmap.createBitmap(pixels, size, size, Bitmap.Config.ARGB_8888).asImageBitmap()
     }
+
+    val brush: ShaderBrush by lazy {
+        ShaderBrush(ImageShader(tile, TileMode.Repeated, TileMode.Repeated))
+    }
 }
 
 /**
- * Ambient Silver + Navy Glass backdrop with drifting silver light pools (disabled when Reduce Motion is on)
- * and optional cross-faded blurred album art layer for Now Playing.
+ * Ambient Silver + Navy Glass backdrop with gentle drifting silver light pools
+ * (disabled when Reduce Motion is on), cached repeated grain shader, and a fast
+ * downsampled dimmed artwork wash for Now Playing (no heavy full-screen blur pass).
  */
 @Composable
 fun SaturnBackground(
@@ -77,6 +82,7 @@ fun SaturnBackground(
     val palette = SaturnTheme.palette
     val reduceMotion = SaturnTheme.reduceMotion
     val reduceTransparency = SaturnTheme.reduceTransparency
+    val ctx = LocalContext.current
 
     val phase = if (!reduceMotion) {
         val inf = rememberInfiniteTransition(label = "bg_drift")
@@ -94,14 +100,15 @@ fun SaturnBackground(
         0.7f
     }
 
+    val bgBrush = remember(palette) {
+        Brush.verticalGradient(colors = listOf(palette.top, palette.mid, palette.base))
+    }
+    val grainBrush = remember { SaturnGrain.brush }
+
     Box(modifier = modifier.fillMaxSize()) {
-        // Base vertical gradient + drifting silver radial light pools
+        // Base vertical gradient + drifting silver radial light pools + single-pass grain shader
         Canvas(modifier = Modifier.fillMaxSize()) {
-            drawRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(palette.top, palette.mid, palette.base)
-                )
-            )
+            drawRect(brush = bgBrush)
             val w = size.width
             val h = size.height
             val poolR = w * 0.62f
@@ -134,65 +141,50 @@ fun SaturnBackground(
                 radius = poolR * 0.95f,
                 center = c2
             )
-        }
-
-        // Optional Now Playing blurred artwork layer (at most one blurred layer on screen)
-        if (showBlurredArt && !reduceTransparency && !artworkUri.isNullOrBlank()) {
-            Crossfade(
-                targetState = artworkUri,
-                animationSpec = tween(durationMillis = 400),
-                label = "art_backdrop"
-            ) { uri ->
-                val artMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                    Modifier.fillMaxSize().blur(48.dp)
-                } else {
-                    Modifier.fillMaxSize()
-                }
-                Box(modifier = Modifier.fillMaxSize()) {
-                    AsyncImage(
-                        model = uri,
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        filterQuality = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                            FilterQuality.Medium
-                        } else {
-                            FilterQuality.Low
-                        },
-                        modifier = artMod,
-                        alpha = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) 0.55f else 0.22f
-                    )
-                    // Navy tint veil so text contrast always stays >= 4.5:1
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(palette.base.copy(alpha = 0.55f))
-                    )
-                }
+            if (!reduceTransparency) {
+                drawRect(brush = grainBrush)
             }
         }
 
-        // Subtle tiled grain to prevent gradient banding
-        if (!reduceTransparency) {
-            val grainTile = remember { SaturnGrain.tile }
-            Image(
-                bitmap = grainTile,
-                contentDescription = null,
-                contentScale = ContentScale.None,
-                modifier = Modifier.fillMaxSize().drawWithCache {
-                    onDrawWithContent {
-                        val step = grainTile.width.toFloat()
-                        var y = 0f
-                        while (y < size.height) {
-                            var x = 0f
-                            while (x < size.width) {
-                                drawImage(grainTile, topLeft = Offset(x, y), alpha = 0.55f)
-                                x += step
-                            }
-                            y += step
-                        }
-                    }
+        // Optional Now Playing soft artwork wash: downsampled to 96px (naturally soft & cheap, zero blur pass)
+        if (showBlurredArt && !reduceTransparency && !artworkUri.isNullOrBlank()) {
+            Crossfade(
+                targetState = artworkUri,
+                animationSpec = tween(durationMillis = 360),
+                label = "art_backdrop"
+            ) { uri ->
+                val req = remember(uri, ctx) {
+                    ImageRequest.Builder(ctx)
+                        .data(uri)
+                        .size(96)
+                        .crossfade(160)
+                        .build()
                 }
-            )
+                Box(modifier = Modifier.fillMaxSize()) {
+                    AsyncImage(
+                        model = req,
+                        contentDescription = null,
+                        contentScale = ContentScale.Crop,
+                        filterQuality = FilterQuality.Low,
+                        modifier = Modifier.fillMaxSize(),
+                        alpha = 0.24f
+                    )
+                    // Deep navy tint veil keeps contrast >= 4.5:1 across all covers
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(
+                                        palette.base.copy(alpha = 0.62f),
+                                        palette.base.copy(alpha = 0.78f),
+                                        palette.base.copy(alpha = 0.92f)
+                                    )
+                                )
+                            )
+                    )
+                }
+            }
         }
 
         content()
@@ -211,7 +203,7 @@ fun Modifier.glass(
 ): Modifier = composed {
     val palette = SaturnTheme.palette
     val reduceTransparency = SaturnTheme.reduceTransparency
-    val shape = RoundedCornerShape(cornerRadius)
+    val shape = remember(cornerRadius) { RoundedCornerShape(cornerRadius) }
 
     this.drawWithCache {
         val rPx = cornerRadius.toPx()
@@ -235,7 +227,6 @@ fun Modifier.glass(
         val shadowColor = if (palette.isLight) Color.Black.copy(alpha = 0.08f) else SaturnTokens.Abyss.copy(alpha = 0.35f)
 
         onDrawBehind {
-            // Cheap layered outer shadow (no elevation allocation)
             if (!reduceTransparency) {
                 drawRoundRect(
                     color = shadowColor,
@@ -244,7 +235,6 @@ fun Modifier.glass(
                     cornerRadius = cr
                 )
             }
-            // Optional active ice-white soft halo
             if (glowActive && !reduceTransparency) {
                 drawRoundRect(
                     color = palette.glow.copy(alpha = 0.14f),
@@ -253,21 +243,18 @@ fun Modifier.glass(
                     cornerRadius = CornerRadius(rPx + 3.dp.toPx(), rPx + 3.dp.toPx())
                 )
             }
-            // Frosted surface fill
             drawRoundRect(
                 brush = fillBrush,
                 topLeft = Offset.Zero,
                 size = size,
                 cornerRadius = cr
             )
-            // Inner top highlight hairline (inset 1 dp)
             drawLine(
                 color = palette.innerHighlight,
                 start = Offset(rPx * 0.7f, strokePx),
                 end = Offset(size.width - rPx * 0.7f, strokePx),
                 strokeWidth = strokePx
             )
-            // Diagonal glass border stroke
             drawRoundRect(
                 brush = borderBrush,
                 topLeft = Offset(strokePx * 0.5f, strokePx * 0.5f),

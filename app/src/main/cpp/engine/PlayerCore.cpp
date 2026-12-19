@@ -254,6 +254,11 @@ void PlayerCore::clearNextTrack() {
 }
 
 void PlayerCore::play() {
+    if (mEndedFlag.exchange(false, std::memory_order_acq_rel)) {
+        mPendingSeekFrame.store(0, std::memory_order_release);
+        mTransport.setPositionFrames(0);
+        mFlushRings.store(true, std::memory_order_release);
+    }
     mTransport.setState(PlaybackState::Playing);
     mCv.notify_all();
 }
@@ -272,6 +277,7 @@ void PlayerCore::seekFrames(int64_t frameIndex) {
     const int64_t clamped = std::clamp<int64_t>(frameIndex, 0, dur > 0 ? dur : frameIndex);
     mPendingSeekFrame.store(clamped, std::memory_order_release);
     mTransport.setPositionFrames(clamped);
+    mFlushRings.store(true, std::memory_order_release);
     mEndedFlag.store(false, std::memory_order_relaxed);
     mCv.notify_all();
 }

@@ -120,6 +120,7 @@ data class AppSettings(
     val nativeSampleRateEnabled: Boolean = true,
     val dsdTargetRateHz: Int = 88200,        // 44100, 88200, 176400, 352800
     val safeStartVolume: Float = 0.2f,
+    val tuneGuardEnabled: Boolean = true,
 
     // Library
     val minTrackLengthSec: Int = 10,
