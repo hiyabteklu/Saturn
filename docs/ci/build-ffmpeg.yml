@@ -1,0 +1,44 @@
+# Template workflow: copy to .github/workflows/build-ffmpeg.yml via GitHub web UI
+# Builds and caches optional LGPL audio-only FFmpeg static libs for Saturn.
+name: Build FFmpeg (arm64)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ffmpeg_version:
+        description: "FFmpeg version"
+        required: false
+        default: "6.1.1"
+
+jobs:
+  ffmpeg:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Android NDK
+        uses: nttld/setup-ndk@v1
+        id: ndk
+        with:
+          ndk-version: r26d
+
+      - name: Restore FFmpeg cache
+        id: cache-ffmpeg
+        uses: actions/cache@v4
+        with:
+          path: app/src/main/cpp/third_party/ffmpeg
+          key: ffmpeg-${{ inputs.ffmpeg_version }}-arm64-r26d
+
+      - name: Cross-compile FFmpeg
+        if: steps.cache-ffmpeg.outputs.cache-hit != 'true'
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+          FFMPEG_VERSION: ${{ inputs.ffmpeg_version }}
+        run: bash scripts/build_ffmpeg_android.sh
+
+      - name: Upload static libs artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: saturn-ffmpeg-arm64
+          path: app/src/main/cpp/third_party/ffmpeg
+          retention-days: 30

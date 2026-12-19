@@ -15,6 +15,7 @@
 #include "../decode/IDecoder.h"
 #include "../decode/ReplayGain.h"
 #include "../decode/Resampler.h"
+#include "../dsp/TimeStretch.h"
 #include "SpscRingBuffer.h"
 #include "Transport.h"
 
@@ -50,7 +51,7 @@ public:
     void setReplayGainConfig(const ReplayGainConfig& cfg);
     float currentReplayGainLinear() const { return mCurrentRgGain.load(std::memory_order_relaxed); }
 
-    // Real-time audio thread: pull stereo float32 frames (handles gapless & crossfade).
+    // Real-time audio thread: pull stereo float32 frames (handles gapless, crossfade & time-stretch).
     // Returns number of frames produced (zero-pads remainder on underrun/pause/stop).
     int renderFrames(float* outStereo, int frames);
 
@@ -59,6 +60,7 @@ public:
 
     TrackInfo currentTrackInfo() const;
     int32_t underruns() const { return mUnderruns.load(std::memory_order_relaxed); }
+    float ringFillRatio() const;
     bool isEndOfTrackReached() const { return mEndedFlag.load(std::memory_order_relaxed); }
 
     // Utility: create appropriate decoder for a file path or extension hint.
@@ -80,6 +82,7 @@ private:
     bool fillSlot(TrackSlot& slot, SpscRingBuffer<float>& ring,
                   std::vector<float>& decodeBuf, std::vector<float>& resBuf);
     void applySeekLocked(int64_t targetDeviceFrame);
+    int renderRawFrames(float* outStereo, int frames);
 
     double mConfiguredRate = 48000.0;
     std::atomic<double> mOutputRate{48000.0};
@@ -98,11 +101,13 @@ private:
     std::atomic<int64_t> mPendingSeekFrame{-1};
     std::atomic<bool> mFlushRings{false};
 
-    // Audio-thread-only crossfade state
+    // Audio-thread-only crossfade & WSOLA time-stretch state
     bool mCrossfading = false;
     int64_t mCrossfadePos = 0;
     int64_t mCrossfadeLen = 0;
-    std::vector<float> mCrossfadeScratch;  // preallocated 4096 stereo floats
+    std::vector<float> mCrossfadeScratch;  // preallocated 8192 stereo floats
+    TimeStretch mTimeStretch;
+    std::vector<float> mStretchScratch;    // preallocated 8192 stereo floats
 
     // Audio-thread-only current/next track duration snapshot (avoids locking in callback)
     std::atomic<int64_t> mCurrentDurationOut{0};

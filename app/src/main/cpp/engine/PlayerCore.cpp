@@ -29,7 +29,9 @@ bool endsWith(const std::string& s, const std::string& suffix) {
 PlayerCore::PlayerCore()
     : mRingA(kRingFloats),
       mRingB(kRingFloats),
-      mCrossfadeScratch(8192, 0.0f) {
+      mCrossfadeScratch(8192, 0.0f),
+      mStretchScratch(8192, 0.0f) {
+    mTimeStretch.prepare(48000.0, 2048);
     startDecoderThread();
 }
 
@@ -57,6 +59,7 @@ void PlayerCore::setOutputSampleRate(double sampleRate) {
     mConfiguredRate = sr;
     mOutputRate.store(sr, std::memory_order_relaxed);
     mTransport.setSampleRate(sr);
+    mTimeStretch.prepare(sr, 2048);
 
     auto reconfigure = [&](TrackSlot& slot) {
         if (slot.decoder && slot.decoder->isOpen() && slot.info.sampleRate > 0) {
@@ -295,6 +298,11 @@ TrackInfo PlayerCore::currentTrackInfo() const {
     return mInfoSnapshot;
 }
 
+float PlayerCore::ringFillRatio() const {
+    const size_t cap = mRingA.capacity();
+    return cap > 0 ? static_cast<float>(mRingA.available()) / static_cast<float>(cap) : 0.0f;
+}
+
 void PlayerCore::applySeekLocked(int64_t targetDeviceFrame) {
     if (!mSlotA.decoder || mSlotA.info.sampleRate <= 0) return;
     const double outSr = mOutputRate.load(std::memory_order_relaxed);
@@ -389,11 +397,42 @@ int PlayerCore::renderFrames(float* outStereo, int frames) {
         return frames;
     }
 
-    // Handle flush after load/seek cleanly
+    // Flush crossfade/time-stretch state after load or seek
     if (mFlushRings.exchange(false, std::memory_order_acq_rel)) {
         mCrossfading = false;
         mCrossfadePos = 0;
+        mTimeStretch.reset();
     }
+
+    mTimeStretch.setSpeed(mTransport.speed());
+    if (mTimeStretch.isBypassed()) {
+        return renderRawFrames(outStereo, frames);
+    }
+
+    // Pitch-preserving WSOLA time-stretch path (0.5x .. 2.0x)
+    int written = 0;
+    int guard = 0;
+    while (written < frames && guard++ < 8) {
+        const int pulled = mTimeStretch.pullOutput(outStereo + static_cast<size_t>(written) * 2,
+                                                   frames - written);
+        written += pulled;
+        if (written >= frames) break;
+        const int needIn = std::min(static_cast<int>(mStretchScratch.size() / 2),
+                                    std::min(mTimeStretch.inputFree(), 2048));
+        if (needIn <= 0) break;
+        const int gotRaw = renderRawFrames(mStretchScratch.data(), needIn);
+        if (gotRaw <= 0) break;
+        mTimeStretch.pushInput(mStretchScratch.data(), gotRaw);
+    }
+    if (written < frames) {
+        std::memset(outStereo + static_cast<size_t>(written) * 2, 0,
+                    static_cast<size_t>(frames - written) * 2 * sizeof(float));
+    }
+    return frames;
+}
+
+int PlayerCore::renderRawFrames(float* outStereo, int frames) {
+    if (!outStereo || frames <= 0) return 0;
 
     const int64_t dur = mCurrentDurationOut.load(std::memory_order_relaxed);
     const int64_t pos = mTransport.rawPositionFrames();

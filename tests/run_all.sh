@@ -7,7 +7,7 @@ INC="-Iapp/src/main/cpp/engine -Iapp/src/main/cpp/decode -Iapp/src/main/cpp/dsp"
 OUT_DIR="$(mktemp -d)"
 trap 'rm -rf "$OUT_DIR"' EXIT
 
-DSP_CORE="app/src/main/cpp/dsp/Fft.cpp app/src/main/cpp/dsp/Biquad.cpp app/src/main/cpp/dsp/ParametricEq.cpp app/src/main/cpp/dsp/LookaheadLimiter.cpp app/src/main/cpp/dsp/ClarityDsp.cpp app/src/main/cpp/dsp/SubBassDsp.cpp app/src/main/cpp/dsp/SpatialDsp.cpp app/src/main/cpp/dsp/DynamicsDsp.cpp app/src/main/cpp/dsp/ConvolverDsp.cpp app/src/main/cpp/dsp/DspChain.cpp"
+DSP_CORE="app/src/main/cpp/dsp/Fft.cpp app/src/main/cpp/dsp/Biquad.cpp app/src/main/cpp/dsp/ParametricEq.cpp app/src/main/cpp/dsp/LookaheadLimiter.cpp app/src/main/cpp/dsp/ClarityDsp.cpp app/src/main/cpp/dsp/SubBassDsp.cpp app/src/main/cpp/dsp/SpatialDsp.cpp app/src/main/cpp/dsp/DynamicsDsp.cpp app/src/main/cpp/dsp/ConvolverDsp.cpp app/src/main/cpp/dsp/TimeStretch.cpp app/src/main/cpp/dsp/DspChain.cpp"
 DEC_CORE="app/src/main/cpp/decode/ReplayGain.cpp app/src/main/cpp/decode/Resampler.cpp app/src/main/cpp/decode/WavDecoder.cpp app/src/main/cpp/decode/MediaCodecDecoder.cpp app/src/main/cpp/decode/FfmpegDecoder.cpp"
 ENG_CORE="app/src/main/cpp/engine/ParamStore.cpp app/src/main/cpp/engine/AnalyzerTap.cpp app/src/main/cpp/engine/Transport.cpp app/src/main/cpp/engine/PlayerCore.cpp"
 
@@ -30,6 +30,8 @@ run_test dynamics_test tests/dynamics_test.cpp app/src/main/cpp/dsp/Biquad.cpp a
 run_test convolver_test tests/convolver_test.cpp app/src/main/cpp/dsp/Fft.cpp app/src/main/cpp/dsp/ConvolverDsp.cpp $DEC_CORE
 run_test resampler_test tests/resampler_test.cpp app/src/main/cpp/decode/Resampler.cpp
 run_test wav_decoder_test tests/wav_decoder_test.cpp app/src/main/cpp/decode/WavDecoder.cpp app/src/main/cpp/decode/ReplayGain.cpp
+run_test time_stretch_test tests/time_stretch_test.cpp app/src/main/cpp/dsp/TimeStretch.cpp
+run_test gapless_test tests/gapless_test.cpp app/src/main/cpp/decode/WavDecoder.cpp app/src/main/cpp/decode/ReplayGain.cpp app/src/main/cpp/engine/Transport.cpp app/src/main/cpp/engine/ParamStore.cpp
 run_test chain_test tests/chain_test.cpp $DSP_CORE $DEC_CORE $ENG_CORE
 
 echo "ALL SATURN HOST TESTS PASSED"

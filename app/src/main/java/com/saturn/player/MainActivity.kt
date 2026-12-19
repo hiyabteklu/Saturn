@@ -1,475 +1,497 @@
 package com.saturn.player
 
-import android.app.Activity
-import android.content.Context
+import android.Manifest
 import android.content.Intent
-import android.graphics.Canvas
-import android.graphics.Color
-import android.graphics.Paint
+import android.content.pm.PackageManager
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
-import android.os.Handler
-import android.os.Looper
-import android.view.Gravity
-import android.view.View
-import android.view.ViewGroup
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.SeekBar
-import android.widget.Switch
-import android.widget.TextView
-import com.saturn.player.NativeEngine.ParamId
-import java.util.Locale
-import kotlin.math.log10
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.activity.viewModels
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.saturn.player.data.Track
+import com.saturn.player.ui.PlayerViewModel
+import com.saturn.player.ui.components.GlassNavBar
+import com.saturn.player.ui.components.GlassPanel
+import com.saturn.player.ui.components.MiniPlayer
+import com.saturn.player.ui.components.SaturnBackground
+import com.saturn.player.ui.components.SaturnTab
+import com.saturn.player.ui.screens.CarModeScreen
+import com.saturn.player.ui.screens.DeveloperScreen
+import com.saturn.player.ui.screens.GroupDetailScreen
+import com.saturn.player.ui.screens.HomeScreen
+import com.saturn.player.ui.screens.LibraryScreen
+import com.saturn.player.ui.screens.NowPlayingScreen
+import com.saturn.player.ui.screens.OnboardingScreen
+import com.saturn.player.ui.screens.SettingsScreen
+import com.saturn.player.ui.screens.SoundScreen
+import com.saturn.player.ui.theme.SaturnTheme
+import com.saturn.player.ui.theme.SaturnType
 
-/**
- * Batch A+B debug workbench: plays test sine OR any audio file picked via SAF,
- * and exposes every DSP parameter, 10-band graphic EQ, Convolver IR loader,
- * live spectrum, L/R peak + limiter GR meter, and output performance readout.
- * No extra Gradle dependencies required (Compose arrives in Batch D).
- */
-class MainActivity : Activity() {
-    companion object {
-        private const val REQ_PICK_AUDIO = 1001
-        private const val REQ_PICK_IR = 1002
-        private val ISO_LABELS = arrayOf("31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k")
-    }
-
-    private val handler = Handler(Looper.getMainLooper())
-    private lateinit var infoText: TextView
-    private lateinit var trackText: TextView
-    private lateinit var meterText: TextView
-    private lateinit var seekBar: SeekBar
-    private lateinit var playToneBtn: Button
-    private lateinit var playFileBtn: Button
-    private lateinit var spectrumView: SpectrumMiniView
-
-    private val spectrumBins = FloatArray(32)
-    private var userSeeking = false
-    private var playingTone = false
-    private var durationSec = 0.0
-
-    private val ticker = object : Runnable {
-        override fun run() {
-            val oi = NativeEngine.outputInfo()
-            val lv = NativeEngine.levels()
-            val tr = NativeEngine.transportState()
-            NativeEngine.getAnalyzer(spectrumBins)
-            spectrumView.invalidate()
-
-            val modeLabel = if (oi.exclusive) "Excl" else "Shared"
-            val cpuPct = oi.perfLoad * 100f
-            val latMs = if (oi.sampleRate > 0) oi.latencyFrames * 1000f / oi.sampleRate else 0f
-            infoText.text = String.format(
-                Locale.US,
-                "%d Hz · Burst %d · Buf %d · %s\nXruns: %d · Underruns: %d · Lat: %.1f ms · CPU: %.1f%%",
-                oi.sampleRate, oi.framesPerBurst, oi.bufferSizeFrames, modeLabel,
-                oi.xruns, oi.ringUnderruns, latMs, cpuPct
-            )
-
-            val pLDb = if (lv.peakL > 1e-5f) 20f * log10(lv.peakL) else -90f
-            val pRDb = if (lv.peakR > 1e-5f) 20f * log10(lv.peakR) else -90f
-            meterText.text = String.format(
-                Locale.US,
-                "Peak L: %.1f dB   R: %.1f dB   Lim GR: %.1f dB   IR: %s",
-                pLDb, pRDb, lv.limiterGrDb, if (NativeEngine.hasConvolverIr()) "Loaded" else "None"
-            )
-
-            durationSec = tr.durationSec
-            if (!userSeeking && durationSec > 0.01) {
-                seekBar.progress = ((tr.positionSec / durationSec) * 1000.0).toInt().coerceIn(0, 1000)
-                trackText.text = String.format(
-                    Locale.US,
-                    "%s / %s",
-                    fmtTime(tr.positionSec), fmtTime(durationSec)
-                )
-            }
-            if (tr.state == NativeEngine.STATE_PLAYING) {
-                playFileBtn.text = "Pause"
-            } else if (!playingTone) {
-                playFileBtn.text = "Play file"
-            }
-
-            handler.postDelayed(this, 66) // ~15 fps debug UI readout
-        }
-    }
+class MainActivity : ComponentActivity() {
+    private val viewModel: PlayerViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        NativeEngine.create()
-
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#111318"))
-            setPadding(32, 48, 32, 64)
+        enableEdgeToEdge()
+        setContent {
+            SaturnApp(viewModel = viewModel, activity = this)
         }
+    }
+}
 
-        root.addView(sectionHeader("Saturn DSP Engine Workbench"))
-        infoText = label("Initializing...").apply { setTextColor(Color.parseColor("#B6C2CF")) }
-        root.addView(infoText)
+@Composable
+private fun SaturnApp(viewModel: PlayerViewModel, activity: ComponentActivity) {
+    val settings by viewModel.settings.collectAsState()
+    val allTracks by viewModel.allTracks.collectAsState()
+    val recentlyAdded by viewModel.recentlyAdded.collectAsState()
+    val mostPlayed by viewModel.mostPlayed.collectAsState()
+    val playlists by viewModel.playlists.collectAsState()
+    val currentTrack by viewModel.currentTrack.collectAsState()
+    val queue by viewModel.queue.collectAsState()
+    val queueIndex by viewModel.queueIndex.collectAsState()
+    val isPlaying by viewModel.isPlaying.collectAsState()
+    val repeatMode by viewModel.repeatMode.collectAsState()
+    val shuffleEnabled by viewModel.shuffleEnabled.collectAsState()
+    val activeOutput by viewModel.activeOutput.collectAsState()
+    val lyrics by viewModel.lyrics.collectAsState()
+    val sleepRemaining by viewModel.sleepRemainingSec.collectAsState()
+    val abLoop by viewModel.abLoop.collectAsState()
+    val scanning by viewModel.scanning.collectAsState()
+    val graphicEq10 by viewModel.graphicEqBands.collectAsState()
+    val selectedEqBand by viewModel.selectedEqBand.collectAsState()
+    val eqVersion by viewModel.eqVersion.collectAsState()
+    val playbackSpeed by viewModel.playbackSpeed.collectAsState()
+    val outputGain by viewModel.outputGain.collectAsState()
+    val irLoaded by viewModel.convolverIrLoaded.collectAsState()
+    val activePresetId by viewModel.activePresetId.collectAsState()
+    val userPresets by viewModel.userPresets.collectAsState()
+    val outputPresetMap by viewModel.outputPresetMap.collectAsState()
+    val telemetry by viewModel.telemetry.collectAsState()
+    val dsp by viewModel.dspParams.collectAsState()
+    val lastError by viewModel.lastError.collectAsState()
 
-        spectrumView = SpectrumMiniView(this, spectrumBins).apply {
-            layoutParams = LinearLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, 150
-            ).apply { setMargins(0, 16, 0, 12) }
-        }
-        root.addView(spectrumView)
-
-        meterText = label("Peak L: --   R: --   Lim GR: 0.0 dB").apply {
-            textSize = 12f
-            setTextColor(Color.parseColor("#7DD3FC"))
-        }
-        root.addView(meterText)
-
-        // Source & Transport Row
-        val btnRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            setPadding(0, 16, 0, 8)
-        }
-        val pickBtn = Button(this).apply {
-            text = "Open Audio"
-            setOnClickListener { openDocument(REQ_PICK_AUDIO, "audio/*") }
-        }
-        playFileBtn = Button(this).apply {
-            text = "Play file"
-            setOnClickListener { toggleFilePlayback() }
-        }
-        playToneBtn = Button(this).apply {
-            text = "Tone"
-            setOnClickListener { toggleTone() }
-        }
-        btnRow.addView(pickBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        btnRow.addView(playFileBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        btnRow.addView(playToneBtn, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        root.addView(btnRow)
-
-        trackText = label("0:00 / 0:00").apply { textSize = 12f }
-        seekBar = SeekBar(this).apply {
-            max = 1000
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(s: SeekBar, p: Int, fromUser: Boolean) {
-                    if (fromUser && durationSec > 0.01) {
-                        trackText.text = String.format(Locale.US, "%s / %s",
-                            fmtTime((p / 1000.0) * durationSec), fmtTime(durationSec))
-                    }
-                }
-                override fun onStartTrackingTouch(s: SeekBar) { userSeeking = true }
-                override fun onStopTrackingTouch(s: SeekBar) {
-                    userSeeking = false
-                    if (durationSec > 0.01) {
-                        NativeEngine.seek((s.progress / 1000.0) * durationSec)
-                    }
-                }
-            })
-        }
-        root.addView(trackText)
-        root.addView(seekBar)
-
-        // Master Controls
-        root.addView(sectionHeader("Master & Output"))
-        root.addView(toggleRow("Enhancement Master", true) { on ->
-            NativeEngine.setParam(ParamId.ENHANCEMENT_ENABLED, if (on) 1f else 0f)
-        })
-        root.addView(toggleRow("Bit-Perfect (when Enhancements off)", false) { on ->
-            NativeEngine.setParam(ParamId.BIT_PERFECT_MODE, if (on) 1f else 0f)
-        })
-        root.addView(paramSlider("Output Gain", ParamId.OUTPUT_GAIN, 0f, 1f, 0.2f) {
-            val db = if (it > 1e-4f) 20f * log10(it) else -80f
-            String.format(Locale.US, "%.1f dB", db)
-        })
-        root.addView(paramSlider("ReplayGain Mode (0=Off,1=Trk,2=Alb)", ParamId.REPLAY_GAIN_MODE, 0f, 2f, 0f) {
-            when (it.toInt()) { 1 -> "Track"; 2 -> "Album"; else -> "Off" }
-        })
-        root.addView(paramSlider("Crossfade (s)", ParamId.CROSSFADE_SECONDS, 0f, 12f, 0f) {
-            String.format(Locale.US, "%.1f s", it)
-        })
-
-        // Clarity
-        root.addView(sectionHeader("Clarity"))
-        root.addView(toggleRow("Enable Clarity", false) { on ->
-            NativeEngine.setParam(ParamId.CLARITY_ENABLED, if (on) 1f else 0f)
-        })
-        root.addView(paramSlider("Process", ParamId.CLARITY_PROCESS, 0f, 1f, 0.35f) { pct(it) })
-        root.addView(paramSlider("Amount", ParamId.CLARITY_AMOUNT, 0f, 1f, 0.30f) { pct(it) })
-        root.addView(paramSlider("Low Delay (ms)", ParamId.CLARITY_LOW_DELAY_MS, 0f, 2.5f, 1.5f) {
-            String.format(Locale.US, "%.2f ms", it)
-        })
-
-        // Sub Bass
-        root.addView(sectionHeader("Sub Bass"))
-        root.addView(toggleRow("Enable Sub Bass", false) { on ->
-            NativeEngine.setParam(ParamId.SUB_BASS_ENABLED, if (on) 1f else 0f)
-        })
-        root.addView(paramSlider("Mix", ParamId.SUB_BASS_MIX, 0f, 1f, 0.30f) { pct(it) })
-        root.addView(paramSlider("Input LP (Hz)", ParamId.SUB_BASS_INPUT_HZ, 40f, 150f, 90f) {
-            "${it.toInt()} Hz"
-        })
-        root.addView(paramSlider("Output LP (Hz)", ParamId.SUB_BASS_OUTPUT_HZ, 25f, 70f, 55f) {
-            "${it.toInt()} Hz"
-        })
-
-        // Spatial
-        root.addView(sectionHeader("Spatial"))
-        root.addView(toggleRow("Enable Spatial", false) { on ->
-            NativeEngine.setParam(ParamId.SPATIAL_ENABLED, if (on) 1f else 0f)
-        })
-        root.addView(paramSlider("Width", ParamId.SPATIAL_WIDTH, 0f, 2f, 1f) { pct(it) })
-        root.addView(paramSlider("Crossfeed", ParamId.SPATIAL_CROSSFEED, 0f, 1f, 0f) { pct(it) })
-        root.addView(paramSlider("Distance", ParamId.SPATIAL_DISTANCE, 0f, 1f, 0.3f) { pct(it) })
-
-        // 10-Band Graphic EQ
-        root.addView(sectionHeader("10-Band EQ (20-Band Engine)"))
-        root.addView(toggleRow("Enable EQ", true) { on ->
-            NativeEngine.setParam(ParamId.EQ_ENABLED, if (on) 1f else 0f)
-        })
-        root.addView(toggleRow("Auto Preamp", true) { on ->
-            NativeEngine.setParam(ParamId.EQ_AUTO_PREAMP, if (on) 1f else 0f)
-        })
-        root.addView(paramSlider("Preamp (dB)", ParamId.EQ_PREAMP_DB, -24f, 12f, 0f) {
-            String.format(Locale.US, "%+.1f dB", it)
-        })
-        val eqBars = mutableListOf<SeekBar>()
-        val eqTexts = mutableListOf<TextView>()
-        for (i in 0 until 10) {
-            val tv = label("${ISO_LABELS[i]} Hz: 0.0 dB").apply { textSize = 12f }
-            val sb = SeekBar(this).apply {
-                max = 300 // -15..+15 dB
-                progress = 150
-                setOnSeekBarChangeListener(simpleListener { p ->
-                    val db = (p - 150) / 10f
-                    tv.text = String.format(Locale.US, "%s Hz: %+.1f dB", ISO_LABELS[i], db)
-                    NativeEngine.setGraphicBand(i, db)
-                })
+    val requiredPermissions = remember {
+        buildList {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                add(Manifest.permission.READ_MEDIA_AUDIO)
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                add(Manifest.permission.READ_EXTERNAL_STORAGE)
             }
-            eqBars.add(sb)
-            eqTexts.add(tv)
-            root.addView(tv)
-            root.addView(sb)
-        }
-        root.addView(Button(this).apply {
-            text = "Reset EQ Flat"
-            setOnClickListener {
-                NativeEngine.resetEqFlat()
-                for (i in 0 until 10) {
-                    eqBars[i].progress = 150
-                    eqTexts[i].text = "${ISO_LABELS[i]} Hz: 0.0 dB"
-                }
-            }
-        })
-
-        // Dynamics
-        root.addView(sectionHeader("Dynamics (3-Band Compander)"))
-        root.addView(toggleRow("Enable Dynamics", false) { on ->
-            NativeEngine.setParam(ParamId.DYNAMICS_ENABLED, if (on) 1f else 0f)
-        })
-        root.addView(paramSlider("Amount", ParamId.DYNAMICS_AMOUNT, 0f, 1f, 0.35f) { pct(it) })
-        root.addView(paramSlider("Low (dB)", ParamId.DYNAMICS_LOW_DB, -6f, 6f, 0f) { String.format(Locale.US, "%+.1f dB", it) })
-        root.addView(paramSlider("Mid (dB)", ParamId.DYNAMICS_MID_DB, -6f, 6f, 0f) { String.format(Locale.US, "%+.1f dB", it) })
-        root.addView(paramSlider("High (dB)", ParamId.DYNAMICS_HIGH_DB, -6f, 6f, 0f) { String.format(Locale.US, "%+.1f dB", it) })
-        root.addView(paramSlider("Speed", ParamId.DYNAMICS_SPEED, 0f, 1f, 0.5f) { pct(it) })
-        root.addView(paramSlider("Solo (0=All,1=L,2=M,3=H)", ParamId.DYNAMICS_SOLO, 0f, 3f, 0f) {
-            when (it.toInt()) { 1 -> "Low"; 2 -> "Mid"; 3 -> "High"; else -> "All" }
-        })
-
-        // Convolver
-        root.addView(sectionHeader("Room / Convolver"))
-        root.addView(toggleRow("Enable Convolver", false) { on ->
-            NativeEngine.setParam(ParamId.CONVOLVER_ENABLED, if (on) 1f else 0f)
-        })
-        val irBtnRow = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
-        irBtnRow.addView(Button(this).apply {
-            text = "Load WAV IR"
-            setOnClickListener { openDocument(REQ_PICK_IR, "audio/*") }
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        irBtnRow.addView(Button(this).apply {
-            text = "Clear IR"
-            setOnClickListener { NativeEngine.clearConvolverIr() }
-        }, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-        root.addView(irBtnRow)
-        root.addView(paramSlider("Wet Mix", ParamId.CONVOLVER_WET, 0f, 1f, 0.25f) { pct(it) })
-        root.addView(paramSlider("Pre-Delay (ms)", ParamId.CONVOLVER_PRE_DELAY_MS, 0f, 200f, 0f) {
-            "${it.toInt()} ms"
-        })
-
-        // Limiter
-        root.addView(sectionHeader("Lookahead Limiter"))
-        root.addView(toggleRow("Enable Limiter", true) { on ->
-            NativeEngine.setParam(ParamId.LIMITER_ENABLED, if (on) 1f else 0f)
-        })
-        root.addView(paramSlider("Ceiling (dBFS)", ParamId.LIMITER_CEILING_DB, -6f, 0f, -0.1f) {
-            String.format(Locale.US, "%.1f dB", it)
-        })
-        root.addView(paramSlider("Release (ms)", ParamId.LIMITER_RELEASE_MS, 50f, 300f, 120f) {
-            "${it.toInt()} ms"
-        })
-
-        val scroll = ScrollView(this).apply { addView(root) }
-        setContentView(scroll)
+        }.toTypedArray()
     }
 
-    private fun openDocument(reqCode: Int, mime: String) {
-        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
-            addCategory(Intent.CATEGORY_OPENABLE)
-            type = mime
-        }
-        startActivityForResult(intent, reqCode)
+    val permLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        viewModel.updateSettings { it.copy(onboardingDone = true) }
+        viewModel.rescanLibrary()
     }
 
-    @Deprecated("Deprecated in Java")
-    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
-        super.onActivityResult(requestCode, resultCode, data)
-        if (resultCode != RESULT_OK || data?.data == null) return
-        val uri: Uri = data.data ?: return
-        val ext = guessExtension(uri)
-
-        contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
-            when (requestCode) {
-                REQ_PICK_AUDIO -> {
-                    val ok = NativeEngine.loadTrackFd(pfd.fd, 0L, pfd.statSize, ext)
-                    if (ok) {
-                        playingTone = false
-                        playToneBtn.text = "Tone"
-                        NativeEngine.play()
-                    } else {
-                        trackText.text = "Failed to open audio file"
-                    }
-                }
-                REQ_PICK_IR -> {
-                    NativeEngine.loadConvolverIrFd(pfd.fd, 0L, pfd.statSize)
-                    NativeEngine.setParam(ParamId.CONVOLVER_ENABLED, 1f)
-                }
-            }
+    val irPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            runCatching { activity.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            viewModel.loadConvolverIr(uri)
         }
     }
 
-    private fun guessExtension(uri: Uri): String {
-        val s = uri.lastPathSegment?.lowercase(Locale.US) ?: ""
-        return if (s.contains(".")) s.substringAfterLast(".") else ""
+    val debugAudioPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) viewModel.openDebugAudio(uri)
     }
 
-    private fun toggleTone() {
-        if (playingTone) {
-            NativeEngine.stop()
-            playingTone = false
-            playToneBtn.text = "Tone"
+    val m3uImportPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val name = uri.lastPathSegment?.substringAfterLast('/')?.substringBeforeLast('.') ?: "Imported"
+            viewModel.importM3u(name, uri)
+        }
+    }
+
+    var pendingExportTracks by remember { mutableStateOf<List<Track>>(emptyList()) }
+    val m3uExportPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("audio/x-mpegurl")
+    ) { uri: Uri? ->
+        if (uri != null && pendingExportTracks.isNotEmpty()) {
+            viewModel.exportM3u(pendingExportTracks, uri)
+            pendingExportTracks = emptyList()
+        }
+    }
+
+    // Trigger incremental scan once if permissions are already granted
+    LaunchedEffect(settings.onboardingDone) {
+        val audioPerm = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            Manifest.permission.READ_MEDIA_AUDIO
         } else {
-            NativeEngine.pause()
-            NativeEngine.setSource(NativeEngine.SOURCE_SINE)
-            NativeEngine.setSineHz(440f)
-            playingTone = NativeEngine.start()
-            playToneBtn.text = if (playingTone) "Stop Tone" else "Failed"
+            Manifest.permission.READ_EXTERNAL_STORAGE
+        }
+        val granted = ContextCompat.checkSelfPermission(activity, audioPerm) == PackageManager.PERMISSION_GRANTED
+        if (settings.onboardingDone && granted) {
+            viewModel.rescanLibrary()
         }
     }
 
-    private fun toggleFilePlayback() {
-        val tr = NativeEngine.transportState()
-        if (tr.state == NativeEngine.STATE_PLAYING) {
-            NativeEngine.pause()
-        } else {
-            playingTone = false
-            playToneBtn.text = "Tone"
-            NativeEngine.play()
-        }
-    }
+    SaturnTheme(
+        themeMode = settings.themeMode,
+        reduceTransparency = settings.reduceTransparency,
+        reduceMotion = settings.reduceMotion
+    ) {
+        val navController = rememberNavController()
+        val backEntry by navController.currentBackStackEntryAsState()
+        val currentRoute = backEntry?.destination?.route ?: SaturnTab.HOME.route
 
-    private fun sectionHeader(title: String): TextView = TextView(this).apply {
-        text = title
-        textSize = 15f
-        setTextColor(Color.parseColor("#E6EDF3"))
-        setPadding(0, 28, 0, 8)
-    }
+        val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val showChrome = settings.onboardingDone && currentRoute != "car_mode" && currentRoute != "onboarding"
+        val showMiniPlayer = showChrome && currentTrack != null && currentRoute != SaturnTab.NOW_PLAYING.route && currentRoute != "developer"
+        val bottomChromePad = navBottom + (if (showChrome) 88.dp else 0.dp) + (if (showMiniPlayer) 68.dp else 0.dp)
+        val screenPadding = PaddingValues(top = statusTop, bottom = bottomChromePad)
 
-    private fun label(txt: String): TextView = TextView(this).apply {
-        text = txt
-        textSize = 13f
-        setTextColor(Color.parseColor("#C9D1D9"))
-    }
+        val isNowPlayingRoute = currentRoute == SaturnTab.NOW_PLAYING.route
 
-    private fun toggleRow(title: String, initial: Boolean, onToggle: (Boolean) -> Unit): View {
-        return LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(0, 4, 0, 4)
-            addView(label(title), LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
-            addView(Switch(this@MainActivity).apply {
-                isChecked = initial
-                setOnCheckedChangeListener { _, checked -> onToggle(checked) }
-            })
-        }
-    }
+        SaturnBackground(
+            artworkUri = currentTrack?.artUri,
+            showBlurredArt = isNowPlayingRoute
+        ) {
+            if (!settings.onboardingDone) {
+                OnboardingScreen(
+                    onGrantPermissions = { permLauncher.launch(requiredPermissions) },
+                    onContinueWithout = { viewModel.updateSettings { it.copy(onboardingDone = true) } }
+                )
+            } else {
+                val shiftMs = if (SaturnTheme.reduceMotion) 0 else 220
+                NavHost(
+                    navController = navController,
+                    startDestination = SaturnTab.HOME.route,
+                    enterTransition = {
+                        fadeIn(tween(shiftMs)) + slideInVertically(tween(shiftMs)) { (it * 0.02f).toInt().coerceAtMost(24) }
+                    },
+                    exitTransition = {
+                        fadeOut(tween(shiftMs)) + slideOutVertically(tween(shiftMs)) { -(it * 0.015f).toInt().coerceAtMost(18) }
+                    }
+                ) {
+                    composable(SaturnTab.HOME.route) {
+                        HomeScreen(
+                            currentTrack = currentTrack,
+                            isPlaying = isPlaying,
+                            recentlyAdded = recentlyAdded,
+                            mostPlayed = mostPlayed,
+                            playlists = playlists,
+                            totalTracks = allTracks.size,
+                            scanning = scanning,
+                            onPlayTrack = { t, list -> viewModel.playTracks(list, list.indexOfFirst { it.id == t.id }.coerceAtLeast(0)) },
+                            onTogglePlayPause = { viewModel.togglePlayPause() },
+                            onOpenNowPlaying = { navController.navigate(SaturnTab.NOW_PLAYING.route) { launchSingleTop = true } },
+                            onOpenPlaylist = { pl -> navController.navigate("playlist/${pl.id}") },
+                            onOpenLibrary = { navController.navigate(SaturnTab.LIBRARY.route) { launchSingleTop = true } },
+                            onRescan = { viewModel.rescanLibrary() },
+                            contentPadding = screenPadding
+                        )
+                    }
 
-    private fun paramSlider(
-        title: String,
-        param: ParamId,
-        min: Float,
-        max: Float,
-        initial: Float,
-        fmt: (Float) -> String
-    ): View {
-        val wrap = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        val tv = label("$title: ${fmt(initial)}").apply { textSize = 12f }
-        val steps = 200
-        val sb = SeekBar(this).apply {
-            this.max = steps
-            progress = (((initial - min) / (max - min)) * steps).toInt().coerceIn(0, steps)
-            setOnSeekBarChangeListener(simpleListener { p ->
-                val v = min + (p.toFloat() / steps) * (max - min)
-                tv.text = "$title: ${fmt(v)}"
-                NativeEngine.setParam(param, v)
-            })
-        }
-        wrap.addView(tv)
-        wrap.addView(sb)
-        return wrap
-    }
+                    composable(SaturnTab.LIBRARY.route) {
+                        LibraryScreen(
+                            tracks = allTracks,
+                            playlists = playlists,
+                            currentTrack = currentTrack,
+                            isPlaying = isPlaying,
+                            onPlayTrack = { t, list -> viewModel.playTracks(list, list.indexOfFirst { it.id == t.id }.coerceAtLeast(0)) },
+                            onEnqueue = { viewModel.enqueueTrack(it) },
+                            onOpenGroup = { type, key, title ->
+                                navController.navigate("group/$type/${Uri.encode(key)}/${Uri.encode(title)}")
+                            },
+                            onOpenPlaylist = { pl -> navController.navigate("playlist/${pl.id}") },
+                            onCreatePlaylist = { viewModel.createPlaylist(it) },
+                            onRequestImportM3u = { m3uImportPicker.launch(arrayOf("*/*")) },
+                            onRescan = { viewModel.rescanLibrary() },
+                            contentPadding = screenPadding
+                        )
+                    }
 
-    private fun pct(v: Float): String = "${(v * 100f).toInt()}%"
+                    composable(
+                        route = "group/{type}/{key}/{title}",
+                        arguments = listOf(
+                            navArgument("type") { type = NavType.StringType },
+                            navArgument("key") { type = NavType.StringType },
+                            navArgument("title") { type = NavType.StringType }
+                        )
+                    ) { entry ->
+                        val type = entry.arguments?.getString("type").orEmpty()
+                        val key = Uri.decode(entry.arguments?.getString("key").orEmpty())
+                        val title = Uri.decode(entry.arguments?.getString("title").orEmpty())
+                        val items = remember(allTracks, type, key) {
+                            when (type) {
+                                "album" -> allTracks.filter { it.displayAlbum == key }.sortedBy { it.trackNumber }
+                                "artist" -> allTracks.filter { it.displayArtist == key }
+                                else -> allTracks.filter { it.folderPath.ifBlank { "Device" } == key }
+                            }
+                        }
+                        GroupDetailScreen(
+                            title = title,
+                            subtitle = "${items.size} tracks",
+                            tracks = items,
+                            currentTrack = currentTrack,
+                            isPlaying = isPlaying,
+                            isPlaylist = false,
+                            onBack = { navController.popBackStack() },
+                            onPlayTrack = { t, list -> viewModel.playTracks(list, list.indexOfFirst { it.id == t.id }.coerceAtLeast(0)) },
+                            onShufflePlay = { list -> if (list.isNotEmpty()) viewModel.playTracks(list.shuffled(), 0) },
+                            contentPadding = screenPadding
+                        )
+                    }
 
-    private fun fmtTime(sec: Double): String {
-        val s = sec.toInt().coerceAtLeast(0)
-        return String.format(Locale.US, "%d:%02d", s / 60, s % 60)
-    }
+                    composable(
+                        route = "playlist/{id}",
+                        arguments = listOf(navArgument("id") { type = NavType.LongType })
+                    ) { entry ->
+                        val pid = entry.arguments?.getLong("id") ?: 0L
+                        val pl = playlists.firstOrNull { it.id == pid }
+                        val plTracks by viewModel.observePlaylistTracks(pid).collectAsState(initial = emptyList())
+                        GroupDetailScreen(
+                            title = pl?.name ?: "Playlist",
+                            subtitle = "${plTracks.size} tracks",
+                            tracks = plTracks,
+                            currentTrack = currentTrack,
+                            isPlaying = isPlaying,
+                            isPlaylist = true,
+                            onBack = { navController.popBackStack() },
+                            onPlayTrack = { t, list -> viewModel.playTracks(list, list.indexOfFirst { it.id == t.id }.coerceAtLeast(0)) },
+                            onShufflePlay = { list -> if (list.isNotEmpty()) viewModel.playTracks(list.shuffled(), 0) },
+                            onExportM3u = { list ->
+                                pendingExportTracks = list
+                                m3uExportPicker.launch("${(pl?.name ?: "playlist").replace(' ', '_')}.m3u8")
+                            },
+                            onDeletePlaylist = {
+                                viewModel.deletePlaylist(pid)
+                                navController.popBackStack()
+                            },
+                            onRemoveFromPlaylist = { t -> viewModel.removeTrackFromPlaylist(pid, t.id) },
+                            onMoveTrack = { from, to ->
+                                val ids = plTracks.map { it.id }.toMutableList()
+                                if (from in ids.indices && to in ids.indices) {
+                                    val moved = ids.removeAt(from)
+                                    ids.add(to, moved)
+                                    viewModel.reorderPlaylist(pid, ids)
+                                }
+                            },
+                            contentPadding = screenPadding
+                        )
+                    }
 
-    private fun simpleListener(onChange: (Int) -> Unit) = object : SeekBar.OnSeekBarChangeListener {
-        override fun onProgressChanged(s: SeekBar, p: Int, fromUser: Boolean) { if (fromUser) onChange(p) }
-        override fun onStartTrackingTouch(s: SeekBar) {}
-        override fun onStopTrackingTouch(s: SeekBar) {}
-    }
+                    composable(SaturnTab.NOW_PLAYING.route) {
+                        NowPlayingScreen(
+                            track = currentTrack,
+                            isPlaying = isPlaying,
+                            telemetry = telemetry,
+                            queue = queue,
+                            queueIndex = queueIndex,
+                            lyrics = lyrics,
+                            repeatMode = repeatMode,
+                            shuffleEnabled = shuffleEnabled,
+                            playbackSpeed = playbackSpeed,
+                            sleepRemainingSec = sleepRemaining,
+                            abLoop = abLoop,
+                            dsp = dsp,
+                            defaultSleepMinutes = settings.defaultSleepMinutes,
+                            readSpectrum = viewModel::readSpectrumBins,
+                            onTogglePlayPause = { viewModel.togglePlayPause() },
+                            onNext = { viewModel.skipNext() },
+                            onPrevious = { viewModel.skipPrevious() },
+                            onSeekMs = { viewModel.seekToMs(it) },
+                            onToggleShuffle = { viewModel.toggleShuffle() },
+                            onCycleRepeat = { viewModel.cycleRepeatMode() },
+                            onToggleFavourite = { viewModel.toggleFavourite(it) },
+                            onJumpQueue = { viewModel.jumpToQueueIndex(it) },
+                            onRemoveQueue = { viewModel.removeFromQueue(it) },
+                            onSetSpeed = { viewModel.setPlaybackSpeed(it) },
+                            onToggleSleep = { min -> if (min <= 0) viewModel.cancelSleepTimer() else viewModel.startSleepTimer(min) },
+                            onToggleABLoop = {
+                                val pos = telemetry.positionSec
+                                when {
+                                    abLoop.first < 0.0 -> viewModel.setABLoop(pos, -1.0)
+                                    abLoop.second < 0.0 && pos > abLoop.first + 0.5 -> viewModel.setABLoop(abLoop.first, pos)
+                                    else -> viewModel.clearABLoop()
+                                }
+                            },
+                            onSetParam = { p, v -> viewModel.setParam(p, v) },
+                            onOpenCarMode = { navController.navigate("car_mode") },
+                            contentPadding = screenPadding
+                        )
+                    }
 
-    override fun onResume() {
-        super.onResume()
-        handler.post(ticker)
-    }
+                    composable(SaturnTab.SOUND.route) {
+                        SoundScreen(
+                            dsp = dsp,
+                            outputGain = outputGain,
+                            graphicEq10 = graphicEq10,
+                            selectedEqBand = selectedEqBand,
+                            eqVersion = eqVersion,
+                            telemetry = telemetry,
+                            activeOutput = activeOutput,
+                            activePresetId = activePresetId,
+                            userPresets = userPresets,
+                            irLoaded = irLoaded,
+                            readSpectrum = viewModel::readSpectrumBins,
+                            sampleEqCurve = viewModel::sampleEqCurve,
+                            onSetParam = { p, v -> viewModel.setParam(p, v) },
+                            onSetGain = { viewModel.setOutputGain(it) },
+                            onSelectEqBand = { viewModel.selectEqBand(it) },
+                            onSetEqBand = { i, f, db, q -> viewModel.setEqBand(i, f, db, q) },
+                            onSetGraphicBand = { i, db -> viewModel.setGraphicBand(i, db) },
+                            onResetEqFlat = { viewModel.resetEqFlat() },
+                            onApplyPreset = { viewModel.applyPreset(it) },
+                            onSavePreset = { viewModel.saveCurrentPreset(it) },
+                            onDeletePreset = { viewModel.deleteUserPreset(it) },
+                            onPickIr = { irPicker.launch(arrayOf("audio/*")) },
+                            onClearIr = { viewModel.clearConvolverIr() },
+                            contentPadding = screenPadding
+                        )
+                    }
 
-    override fun onPause() {
-        handler.removeCallbacks(ticker)
-        super.onPause()
-    }
+                    composable(SaturnTab.SETTINGS.route) {
+                        SettingsScreen(
+                            settings = settings,
+                            outputPresetMap = outputPresetMap,
+                            userPresets = userPresets,
+                            onUpdateSettings = { viewModel.updateSettings(it) },
+                            onSetOutputPreset = { o, id -> viewModel.setPresetForOutput(o, id) },
+                            onRescanLibrary = { viewModel.rescanLibrary() },
+                            onOpenDeveloperWorkbench = { navController.navigate("developer") },
+                            contentPadding = screenPadding
+                        )
+                    }
 
-    override fun onDestroy() {
-        NativeEngine.stop()
-        NativeEngine.destroy()
-        super.onDestroy()
-    }
+                    composable("car_mode") {
+                        CarModeScreen(
+                            track = currentTrack,
+                            isPlaying = isPlaying,
+                            onTogglePlayPause = { viewModel.togglePlayPause() },
+                            onNext = { viewModel.skipNext() },
+                            onPrevious = { viewModel.skipPrevious() },
+                            onExit = { navController.popBackStack() },
+                            contentPadding = PaddingValues(top = statusTop, bottom = navBottom)
+                        )
+                    }
 
-    private class SpectrumMiniView(ctx: Context, private val bins: FloatArray) : View(ctx) {
-        private val bgPaint = Paint().apply { color = Color.parseColor("#1B2028") }
-        private val barPaint = Paint().apply { color = Color.parseColor("#38BDF8") }
+                    composable("developer") {
+                        DeveloperScreen(
+                            telemetry = telemetry,
+                            dsp = dsp,
+                            outputGain = outputGain,
+                            readSpectrum = viewModel::readSpectrumBins,
+                            onSetTone = { on, hz -> viewModel.setDebugTone(on, hz) },
+                            onPickDebugAudio = { debugAudioPicker.launch(arrayOf("audio/*")) },
+                            onSetParam = { p, v -> viewModel.setParam(p, v) },
+                            onSetGain = { viewModel.setOutputGain(it) },
+                            onBack = { navController.popBackStack() },
+                            contentPadding = PaddingValues(top = statusTop, bottom = navBottom)
+                        )
+                    }
+                }
 
-        override fun onDraw(canvas: Canvas) {
-            super.onDraw(canvas)
-            val w = width.toFloat()
-            val h = height.toFloat()
-            canvas.drawRect(0f, 0f, w, h, bgPaint)
-            if (bins.isEmpty()) return
-            val slot = w / bins.size
-            val gap = (slot * 0.18f).coerceAtLeast(1f)
-            for (i in bins.indices) {
-                val norm = ((bins[i] + 90f) / 90f).coerceIn(0f, 1f)
-                val barH = norm * (h - 8f)
-                val left = i * slot + gap * 0.5f
-                canvas.drawRect(left, h - barH - 4f, left + slot - gap, h - 4f, barPaint)
+                // Error toast glass banner
+                val err = lastError
+                if (err != null) {
+                    GlassPanel(
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = statusTop + 12.dp, start = 20.dp, end = 20.dp)
+                            .clickable { viewModel.clearError() },
+                        cornerRadius = 16.dp,
+                        selected = true
+                    ) {
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(err, style = SaturnType.Caption, color = SaturnTheme.palette.danger, modifier = Modifier.weight(1f))
+                            Text("DISMISS", style = SaturnType.LabelCaps, color = SaturnTheme.palette.textPrimary)
+                        }
+                    }
+                }
+
+                // Floating MiniPlayer + GlassNavBar
+                if (showChrome) {
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .fillMaxWidth()
+                            .padding(bottom = navBottom + 16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        val tr = currentTrack
+                        if (showMiniPlayer && tr != null) {
+                            val prog = if (telemetry.durationSec > 0.01) {
+                                (telemetry.positionSec / telemetry.durationSec).toFloat().coerceIn(0f, 1f)
+                            } else 0f
+                            MiniPlayer(
+                                track = tr,
+                                isPlaying = isPlaying,
+                                progress = prog,
+                                onTogglePlay = { viewModel.togglePlayPause() },
+                                onOpenNowPlaying = {
+                                    navController.navigate(SaturnTab.NOW_PLAYING.route) { launchSingleTop = true }
+                                }
+                            )
+                        }
+                        GlassNavBar(
+                            currentRoute = currentRoute,
+                            onNavigate = { tab ->
+                                navController.navigate(tab.route) {
+                                    popUpTo(SaturnTab.HOME.route) { saveState = true }
+                                    launchSingleTop = true
+                                    restoreState = true
+                                }
+                            }
+                        )
+                    }
+                }
             }
         }
     }

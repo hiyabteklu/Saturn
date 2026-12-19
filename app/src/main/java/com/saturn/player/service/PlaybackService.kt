@@ -1,0 +1,902 @@
+package com.saturn.player.service
+
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioAttributes
+import android.media.AudioDeviceCallback
+import android.media.AudioDeviceInfo
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.net.Uri
+import android.os.Binder
+import android.os.Build
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.session.DefaultMediaNotificationProvider
+import androidx.media3.session.MediaSession
+import androidx.media3.session.MediaSessionService
+import com.saturn.player.MainActivity
+import com.saturn.player.NativeEngine
+import com.saturn.player.NativeEngine.ParamId
+import com.saturn.player.R
+import com.saturn.player.data.AppSettings
+import com.saturn.player.data.AudioOutputType
+import com.saturn.player.data.LrcParser
+import com.saturn.player.data.LyricLine
+import com.saturn.player.data.MediaStoreScanner
+import com.saturn.player.data.RepeatMode
+import com.saturn.player.data.ResumeState
+import com.saturn.player.data.SaturnDatabase
+import com.saturn.player.data.Track
+import com.saturn.player.prefs.PresetStore
+import com.saturn.player.prefs.SoundPreset
+import com.saturn.player.widget.SaturnWidgetProvider
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import java.io.File
+import java.util.Locale
+
+/**
+ * Foreground MediaSessionService owning the single NativeEngine instance, QueueManager,
+ * MediaStoreScanner, PresetStore, SaturnDatabase, audio focus with ducking, Bluetooth/noisy
+ * handling, output-route preset switching, sleep timer fade-out, gapless preloading, and lyrics.
+ */
+@OptIn(UnstableApi::class)
+class PlaybackService : MediaSessionService() {
+
+    inner class LocalBinder : Binder() {
+        val service: PlaybackService get() = this@PlaybackService
+    }
+
+    private val binder = LocalBinder()
+    private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    lateinit var database: SaturnDatabase
+        private set
+    lateinit var presetStore: PresetStore
+        private set
+    lateinit var scanner: MediaStoreScanner
+        private set
+
+    val queue = QueueManager()
+
+    private lateinit var audioManager: AudioManager
+    private var focusRequest: AudioFocusRequest? = null
+    private var hasFocus = false
+    private var resumeOnFocusGain = false
+    private var ducked = false
+    private var userGain = 0.2f
+
+    private var mediaSession: MediaSession? = null
+    private lateinit var saturnPlayer: SaturnPlayer
+
+    private var lastTrackTransitions = 0
+    private var preloadedForUri: String? = null
+    private var currentSettings = AppSettings()
+    private var activePresetMap: Map<AudioOutputType, String> = emptyMap()
+    private var userPresets: List<SoundPreset> = emptyList()
+    private var activeEqBands = FloatArray(10) { 0f }
+
+    private var sleepEndEpochMs = 0L
+    private var sleepFading = false
+    private var abStartSec = -1.0
+    private var abEndSec = -1.0
+    private var lastResumeSaveMs = 0L
+    private var currentPlayingUri: String? = null
+    private var currentPlayingTrackId: Long? = null
+    private var playingSinceMs = 0L
+    private var playCountedForCurrent = false
+    private var lastWidgetPushMs = 0L
+    private var engineReady = false
+
+    private val _currentTrack = MutableStateFlow<Track?>(null)
+    val currentTrack: StateFlow<Track?> = _currentTrack.asStateFlow()
+
+    private val _queueSnapshot = MutableStateFlow<List<Track>>(emptyList())
+    val queueSnapshot: StateFlow<List<Track>> = _queueSnapshot.asStateFlow()
+
+    private val _queueIndex = MutableStateFlow(-1)
+    val queueIndex: StateFlow<Int> = _queueIndex.asStateFlow()
+
+    private val _isPlaying = MutableStateFlow(false)
+    val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
+
+    private val _repeatMode = MutableStateFlow(RepeatMode.OFF)
+    val repeatMode: StateFlow<RepeatMode> = _repeatMode.asStateFlow()
+
+    private val _shuffleEnabled = MutableStateFlow(false)
+    val shuffleEnabled: StateFlow<Boolean> = _shuffleEnabled.asStateFlow()
+
+    private val _activeOutput = MutableStateFlow(AudioOutputType.SPEAKER)
+    val activeOutput: StateFlow<AudioOutputType> = _activeOutput.asStateFlow()
+
+    private val _lyrics = MutableStateFlow<List<LyricLine>>(emptyList())
+    val lyrics: StateFlow<List<LyricLine>> = _lyrics.asStateFlow()
+
+    private val _sleepRemainingSec = MutableStateFlow(0)
+    val sleepRemainingSec: StateFlow<Int> = _sleepRemainingSec.asStateFlow()
+
+    private val _abLoopState = MutableStateFlow(Pair(-1.0, -1.0))
+    val abLoopState: StateFlow<Pair<Double, Double>> = _abLoopState.asStateFlow()
+
+    private val _scanning = MutableStateFlow(false)
+    val scanning: StateFlow<Boolean> = _scanning.asStateFlow()
+
+    private val _graphicEqBands = MutableStateFlow(List(10) { 0f })
+    val graphicEqBands: StateFlow<List<Float>> = _graphicEqBands.asStateFlow()
+
+    private val _playbackSpeed = MutableStateFlow(1f)
+    val playbackSpeed: StateFlow<Float> = _playbackSpeed.asStateFlow()
+
+    private val _outputGain = MutableStateFlow(0.2f)
+    val outputGain: StateFlow<Float> = _outputGain.asStateFlow()
+
+    private val _convolverIrLoaded = MutableStateFlow(false)
+    val convolverIrLoaded: StateFlow<Boolean> = _convolverIrLoaded.asStateFlow()
+
+    private val _lastError = MutableStateFlow<String?>(null)
+    val lastError: StateFlow<String?> = _lastError.asStateFlow()
+
+    private val noisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY) {
+                pausePlayback()
+            }
+        }
+    }
+
+    private val deviceCallback = object : AudioDeviceCallback() {
+        override fun onAudioDevicesAdded(addedDevices: Array<out AudioDeviceInfo>?) {
+            refreshOutputRoute(applyAutoPreset = true)
+        }
+
+        override fun onAudioDevicesRemoved(removedDevices: Array<out AudioDeviceInfo>?) {
+            refreshOutputRoute(applyAutoPreset = true)
+        }
+    }
+
+    private val focusChangeListener = AudioManager.OnAudioFocusChangeListener { change ->
+        when (change) {
+            AudioManager.AUDIOFOCUS_GAIN -> {
+                hasFocus = true
+                if (ducked) {
+                    ducked = false
+                    applyEffectiveGain()
+                }
+                if (resumeOnFocusGain) {
+                    resumeOnFocusGain = false
+                    resumePlayback()
+                }
+            }
+            AudioManager.AUDIOFOCUS_LOSS -> {
+                hasFocus = false
+                resumeOnFocusGain = false
+                pausePlayback()
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> {
+                resumeOnFocusGain = _isPlaying.value
+                pausePlayback()
+            }
+            AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                ducked = true
+                applyEffectiveGain()
+            }
+        }
+    }
+
+    private val monitorRunnable = object : Runnable {
+        override fun run() {
+            if (engineReady) {
+                val tr = NativeEngine.transportState()
+                val playingNow = tr.state == NativeEngine.STATE_PLAYING
+                if (playingNow != _isPlaying.value) {
+                    _isPlaying.value = playingNow
+                    saturnPlayer.notifyStateChanged()
+                    pushWidgetUpdate(force = true)
+                }
+
+                // Detect gapless transition performed inside native PlayerCore
+                if (tr.trackTransitions != lastTrackTransitions) {
+                    lastTrackTransitions = tr.trackTransitions
+                    val advanced = queue.moveToNext(userInitiated = false)
+                    if (advanced != null) {
+                        onActiveTrackChanged(advanced, resetPlayStats = true)
+                        preloadNextIfEnabled()
+                    }
+                    saturnPlayer.notifyStateChanged()
+                    pushWidgetUpdate(force = true)
+                } else if (tr.ended && _isPlaying.value) {
+                    val next = queue.moveToNext(userInitiated = false)
+                    if (next != null) {
+                        loadAndPlayTrack(next, autoStart = true)
+                    } else {
+                        _isPlaying.value = false
+                        saturnPlayer.notifyStateChanged()
+                        pushWidgetUpdate(force = true)
+                    }
+                }
+
+                // Play count tracking after 15 s or 50% playback
+                val tid = currentPlayingTrackId
+                if (playingNow && tid != null && !playCountedForCurrent) {
+                    val elapsed = System.currentTimeMillis() - playingSinceMs
+                    val halfMs = (tr.durationSec * 500.0).toLong().coerceAtLeast(5_000L)
+                    if (elapsed >= minOf(15_000L, halfMs)) {
+                        playCountedForCurrent = true
+                        serviceScope.launch(Dispatchers.IO) {
+                            database.trackDao().incrementPlayCount(tid)
+                        }
+                    }
+                }
+
+                // Sleep timer countdown + 30 s fade-out
+                if (sleepEndEpochMs > 0L) {
+                    val remMs = sleepEndEpochMs - System.currentTimeMillis()
+                    if (remMs <= 0L) {
+                        sleepEndEpochMs = 0L
+                        sleepFading = false
+                        _sleepRemainingSec.value = 0
+                        pausePlayback()
+                        applyEffectiveGain()
+                    } else {
+                        _sleepRemainingSec.value = (remMs / 1000L).toInt()
+                        if (remMs <= 30_000L) {
+                            sleepFading = true
+                            val factor = (remMs / 30_000f).coerceIn(0f, 1f)
+                            NativeEngine.setParam(ParamId.OUTPUT_GAIN, userGain * factor)
+                        }
+                    }
+                }
+
+                // Periodic resume-state persistence (~10 s while playing)
+                val now = System.currentTimeMillis()
+                if (playingNow && now - lastResumeSaveMs > 10_000L) {
+                    lastResumeSaveMs = now
+                    persistResumeState((tr.positionSec * 1000.0).toLong())
+                }
+                if (now - lastWidgetPushMs > 5_000L && playingNow) {
+                    pushWidgetUpdate(force = false)
+                }
+            }
+            mainHandler.postDelayed(this, 250L)
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        database = SaturnDatabase.get(this)
+        presetStore = PresetStore(this)
+        scanner = MediaStoreScanner(this, database)
+        audioManager = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+
+        NativeEngine.create()
+        engineReady = true
+        NativeEngine.setParam(ParamId.OUTPUT_GAIN, userGain)
+
+        saturnPlayer = SaturnPlayer(
+            looper = Looper.getMainLooper(),
+            delegate = object : SaturnPlayer.Delegate {
+                override fun isPlaying(): Boolean = _isPlaying.value
+                override fun isEnded(): Boolean = engineReady && NativeEngine.transportState().ended
+                override fun currentQueue(): List<Track> = queue.tracks
+                override fun currentIndex(): Int = queue.currentIndex
+                override fun currentPositionMs(): Long =
+                    if (engineReady) (NativeEngine.transportState().positionSec * 1000.0).toLong() else 0L
+                override fun currentDurationMs(): Long =
+                    if (engineReady) (NativeEngine.transportState().durationSec * 1000.0).toLong() else 0L
+                override fun repeatMode(): RepeatMode = _repeatMode.value
+                override fun shuffleEnabled(): Boolean = _shuffleEnabled.value
+                override fun playbackSpeed(): Float = _playbackSpeed.value
+                override fun onSetPlayWhenReady(playWhenReady: Boolean) {
+                    if (playWhenReady) resumePlayback() else pausePlayback()
+                }
+                override fun onSeek(positionMs: Long) = seekToMs(positionMs)
+                override fun onSeekToItem(index: Int, positionMs: Long) {
+                    val t = queue.jumpToOriginalIndex(index) ?: return
+                    loadAndPlayTrack(t, autoStart = _isPlaying.value, seekMs = positionMs)
+                }
+                override fun onSkipNext() = skipNext()
+                override fun onSkipPrevious() = skipPrevious()
+                override fun onSetRepeatMode(mode: RepeatMode) = setRepeatMode(mode)
+                override fun onSetShuffle(enabled: Boolean) = setShuffle(enabled)
+                override fun onSetPlaybackSpeed(speed: Float) = setPlaybackSpeed(speed)
+                override fun onStop() = pausePlayback()
+            }
+        )
+
+        val sessionActivityIntent = PendingIntent.getActivity(
+            this,
+            0,
+            Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+
+        mediaSession = MediaSession.Builder(this, saturnPlayer)
+            .setSessionActivity(sessionActivityIntent)
+            .build()
+
+        val notificationProvider = DefaultMediaNotificationProvider.Builder(this)
+            .build()
+            .apply { setSmallIcon(R.drawable.ic_stat_saturn) }
+        setMediaNotificationProvider(notificationProvider)
+
+        val noisyFilter = IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(noisyReceiver, noisyFilter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            registerReceiver(noisyReceiver, noisyFilter)
+        }
+        audioManager.registerAudioDeviceCallback(deviceCallback, mainHandler)
+
+        observePreferences()
+        refreshOutputRoute(applyAutoPreset = false)
+        restoreResumeState()
+        mainHandler.post(monitorRunnable)
+    }
+
+    override fun onBind(intent: Intent?): IBinder? {
+        return if (intent?.action == "com.saturn.player.LOCAL_BIND") {
+            binder
+        } else {
+            super.onBind(intent)
+        }
+    }
+
+    override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        when (intent?.action) {
+            SaturnWidgetProvider.ACTION_PLAY_PAUSE -> togglePlayPause()
+            SaturnWidgetProvider.ACTION_NEXT -> skipNext()
+            SaturnWidgetProvider.ACTION_PREV -> skipPrevious()
+        }
+        return super.onStartCommand(intent, flags, startId)
+    }
+
+    override fun onDestroy() {
+        mainHandler.removeCallbacks(monitorRunnable)
+        runCatching { unregisterReceiver(noisyReceiver) }
+        runCatching { audioManager.unregisterAudioDeviceCallback(deviceCallback) }
+        abandonAudioFocus()
+        if (engineReady) {
+            val posMs = (NativeEngine.transportState().positionSec * 1000.0).toLong()
+            persistResumeState(posMs)
+            NativeEngine.stop()
+            NativeEngine.destroy()
+            engineReady = false
+        }
+        mediaSession?.release()
+        mediaSession = null
+        serviceScope.cancel()
+        super.onDestroy()
+    }
+
+    private fun observePreferences() {
+        serviceScope.launch {
+            presetStore.settingsFlow.collect { s ->
+                currentSettings = s
+                if (engineReady) {
+                    NativeEngine.setParam(ParamId.REPLAY_GAIN_MODE, s.replayGainMode.toFloat())
+                    NativeEngine.setParam(ParamId.CROSSFADE_SECONDS, s.crossfadeSeconds)
+                    NativeEngine.setParam(ParamId.BIT_PERFECT_MODE, if (s.bitPerfectEnabled) 1f else 0f)
+                }
+            }
+        }
+        serviceScope.launch {
+            presetStore.outputPresetMapFlow.collect { map -> activePresetMap = map }
+        }
+        serviceScope.launch {
+            presetStore.userPresetsFlow.collect { list -> userPresets = list }
+        }
+    }
+
+    private fun restoreResumeState() {
+        serviceScope.launch(Dispatchers.IO) {
+            val resume = presetStore.loadResumeState()
+            if (resume.queueUris.isEmpty()) return@launch
+            val allTracks = database.trackDao().observeAll().first().map { it.toModel() }
+            val byUri = allTracks.associateBy { it.uri }
+            val restored = resume.queueUris.mapNotNull { byUri[it] }
+            if (restored.isEmpty()) return@launch
+            mainHandler.post {
+                if (queue.isEmpty) {
+                    queue.setQueue(restored, resume.currentIndex.coerceIn(0, restored.lastIndex))
+                    _queueSnapshot.value = queue.tracks
+                    _queueIndex.value = queue.currentIndex
+                    queue.currentTrack?.let { t ->
+                        onActiveTrackChanged(t, resetPlayStats = false)
+                        loadTrackIntoEngine(t, seekMs = resume.positionMs, autoStart = false)
+                    }
+                    saturnPlayer.notifyStateChanged()
+                    pushWidgetUpdate(force = true)
+                }
+            }
+        }
+    }
+
+    fun triggerRescan() {
+        if (_scanning.value) return
+        serviceScope.launch {
+            _scanning.value = true
+            runCatching { scanner.scanIncremental() }
+            _scanning.value = false
+        }
+    }
+
+    fun playQueue(tracks: List<Track>, startIndex: Int = 0) {
+        if (tracks.isEmpty()) return
+        queue.setQueue(tracks, startIndex.coerceIn(0, tracks.lastIndex))
+        _queueSnapshot.value = queue.tracks
+        _queueIndex.value = queue.currentIndex
+        val track = queue.currentTrack ?: return
+        loadAndPlayTrack(track, autoStart = true)
+    }
+
+    fun enqueueTrack(track: Track) {
+        queue.append(track)
+        _queueSnapshot.value = queue.tracks
+        preloadNextIfEnabled()
+        saturnPlayer.notifyStateChanged()
+    }
+
+    fun removeFromQueue(index: Int) {
+        val wasCurrent = queue.removeAt(index)
+        _queueSnapshot.value = queue.tracks
+        _queueIndex.value = queue.currentIndex
+        if (wasCurrent) {
+            val next = queue.currentTrack
+            if (next != null) {
+                loadAndPlayTrack(next, autoStart = _isPlaying.value)
+            } else {
+                pausePlayback()
+                _currentTrack.value = null
+            }
+        } else {
+            preloadNextIfEnabled()
+        }
+        saturnPlayer.notifyStateChanged()
+    }
+
+    fun moveQueueItem(from: Int, to: Int) {
+        queue.move(from, to)
+        _queueSnapshot.value = queue.tracks
+        _queueIndex.value = queue.currentIndex
+        preloadNextIfEnabled()
+        saturnPlayer.notifyStateChanged()
+    }
+
+    fun jumpToQueueIndex(index: Int) {
+        val t = queue.jumpToOriginalIndex(index) ?: return
+        loadAndPlayTrack(t, autoStart = true)
+    }
+
+    fun togglePlayPause() {
+        if (_isPlaying.value) pausePlayback() else resumePlayback()
+    }
+
+    fun resumePlayback() {
+        if (!engineReady) return
+        val cur = queue.currentTrack
+        if (cur == null) return
+        if (currentPlayingUri != cur.uri) {
+            loadAndPlayTrack(cur, autoStart = true)
+            return
+        }
+        if (requestAudioFocus()) {
+            NativeEngine.setSource(NativeEngine.SOURCE_PLAYER)
+            NativeEngine.play()
+            _isPlaying.value = true
+            playingSinceMs = System.currentTimeMillis()
+            saturnPlayer.notifyStateChanged()
+            pushWidgetUpdate(force = true)
+        }
+    }
+
+    fun pausePlayback() {
+        if (!engineReady) return
+        NativeEngine.pause()
+        _isPlaying.value = false
+        val posMs = (NativeEngine.transportState().positionSec * 1000.0).toLong()
+        persistResumeState(posMs)
+        saturnPlayer.notifyStateChanged()
+        pushWidgetUpdate(force = true)
+    }
+
+    fun skipNext() {
+        val next = queue.moveToNext(userInitiated = true) ?: return
+        loadAndPlayTrack(next, autoStart = true)
+    }
+
+    fun skipPrevious() {
+        if (engineReady && NativeEngine.transportState().positionSec > 3.0) {
+            seekToMs(0L)
+            return
+        }
+        val prev = queue.moveToPrevious() ?: return
+        loadAndPlayTrack(prev, autoStart = true)
+    }
+
+    fun seekToMs(posMs: Long) {
+        if (!engineReady) return
+        NativeEngine.seek((posMs.coerceAtLeast(0L)) / 1000.0)
+        saturnPlayer.notifyStateChanged()
+    }
+
+    fun setRepeatMode(mode: RepeatMode) {
+        queue.repeatMode = mode
+        _repeatMode.value = mode
+        preloadNextIfEnabled()
+        saturnPlayer.notifyStateChanged()
+    }
+
+    fun cycleRepeatMode() {
+        val next = when (_repeatMode.value) {
+            RepeatMode.OFF -> RepeatMode.ALL
+            RepeatMode.ALL -> RepeatMode.ONE
+            RepeatMode.ONE -> RepeatMode.OFF
+        }
+        setRepeatMode(next)
+    }
+
+    fun setShuffle(enabled: Boolean) {
+        queue.setShuffle(enabled)
+        _shuffleEnabled.value = enabled
+        _queueIndex.value = queue.currentIndex
+        preloadNextIfEnabled()
+        saturnPlayer.notifyStateChanged()
+    }
+
+    fun setPlaybackSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.5f, 2.0f)
+        _playbackSpeed.value = clamped
+        if (engineReady) NativeEngine.setParam(ParamId.PLAYBACK_SPEED, clamped)
+        saturnPlayer.notifyStateChanged()
+    }
+
+    fun setOutputGain(gain: Float) {
+        userGain = gain.coerceIn(0f, 1f)
+        _outputGain.value = userGain
+        applyEffectiveGain()
+    }
+
+    fun setABLoop(startSec: Double, endSec: Double) {
+        abStartSec = startSec
+        abEndSec = endSec
+        _abLoopState.value = Pair(startSec, endSec)
+        if (engineReady) NativeEngine.setABLoop(startSec, endSec)
+    }
+
+    fun clearABLoop() = setABLoop(-1.0, -1.0)
+
+    fun startSleepTimer(minutes: Int) {
+        if (minutes <= 0) {
+            cancelSleepTimer()
+            return
+        }
+        sleepEndEpochMs = System.currentTimeMillis() + minutes * 60_000L
+        sleepFading = false
+        _sleepRemainingSec.value = minutes * 60
+    }
+
+    fun cancelSleepTimer() {
+        sleepEndEpochMs = 0L
+        sleepFading = false
+        _sleepRemainingSec.value = 0
+        applyEffectiveGain()
+    }
+
+    fun setParam(param: ParamId, value: Float) {
+        if (!engineReady) return
+        if (param == ParamId.OUTPUT_GAIN) {
+            setOutputGain(value)
+        } else {
+            NativeEngine.setParam(param, value)
+            if (param == ParamId.PLAYBACK_SPEED) _playbackSpeed.value = value.coerceIn(0.5f, 2f)
+        }
+    }
+
+    fun getParam(param: ParamId): Float = if (engineReady) NativeEngine.getParam(param) else 0f
+
+    fun setGraphicBand(index10: Int, gainDb: Float) {
+        if (index10 !in 0 until 10) return
+        activeEqBands[index10] = gainDb.coerceIn(-24f, 24f)
+        _graphicEqBands.value = activeEqBands.toList()
+        if (engineReady) NativeEngine.setGraphicBand(index10, activeEqBands[index10])
+    }
+
+    fun setEqBand(index: Int, type: Int, freqHz: Float, gainDb: Float, q: Float, enabled: Boolean = true) {
+        if (engineReady) NativeEngine.setEqBand(index, type, freqHz, gainDb, q, enabled)
+    }
+
+    fun resetEqFlat() {
+        activeEqBands = FloatArray(10) { 0f }
+        _graphicEqBands.value = activeEqBands.toList()
+        if (engineReady) NativeEngine.resetEqFlat()
+    }
+
+    fun applyPreset(preset: SoundPreset) {
+        if (!engineReady) return
+        if (!preset.rawEngineJson.isNullOrBlank()) {
+            NativeEngine.importPresetJson(preset.rawEngineJson)
+        } else {
+            preset.params.forEach { (key, value) ->
+                val count = NativeEngine.paramCount()
+                for (i in 0 until count) {
+                    if (NativeEngine.paramName(i) == key) {
+                        NativeEngine.setParamRaw(i, value)
+                        break
+                    }
+                }
+            }
+        }
+        preset.graphicEq10.forEachIndexed { idx, db ->
+            if (idx < 10) {
+                activeEqBands[idx] = db
+                NativeEngine.setGraphicBand(idx, db)
+            }
+        }
+        _graphicEqBands.value = activeEqBands.toList()
+        // Never let a preset override safe user gain or active ducking
+        applyEffectiveGain()
+        serviceScope.launch { presetStore.setActivePresetId(preset.id) }
+    }
+
+    fun saveCurrentAsPreset(name: String) {
+        if (!engineReady) return
+        val json = NativeEngine.exportPresetJson()
+        val bands = activeEqBands.toList()
+        serviceScope.launch {
+            presetStore.saveUserPreset(name, json, bands)
+        }
+    }
+
+    fun loadConvolverIrUri(uri: Uri): Boolean {
+        if (!engineReady) return false
+        return try {
+            contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                NativeEngine.loadConvolverIrFd(pfd.fd, 0L, pfd.statSize)
+                NativeEngine.setParam(ParamId.CONVOLVER_ENABLED, 1f)
+                _convolverIrLoaded.value = NativeEngine.hasConvolverIr()
+                true
+            } ?: false
+        } catch (_: Exception) {
+            _lastError.value = "Could not load impulse response file."
+            false
+        }
+    }
+
+    fun clearConvolverIr() {
+        if (!engineReady) return
+        NativeEngine.clearConvolverIr()
+        _convolverIrLoaded.value = false
+    }
+
+    fun openAudioUriForDebug(uri: Uri): Boolean {
+        if (!engineReady) return false
+        val ext = guessExt(uri)
+        return try {
+            contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                val ok = NativeEngine.loadTrackFd(pfd.fd, 0L, pfd.statSize, ext)
+                if (ok) {
+                    currentPlayingUri = uri.toString()
+                    NativeEngine.setSource(NativeEngine.SOURCE_PLAYER)
+                    NativeEngine.play()
+                    _isPlaying.value = true
+                }
+                ok
+            } ?: false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    fun setDebugTone(enabled: Boolean, freqHz: Float = 440f) {
+        if (!engineReady) return
+        if (enabled) {
+            pausePlayback()
+            NativeEngine.setSource(NativeEngine.SOURCE_SINE)
+            NativeEngine.setSineHz(freqHz)
+            NativeEngine.start()
+        } else {
+            NativeEngine.stop()
+            NativeEngine.setSource(NativeEngine.SOURCE_PLAYER)
+        }
+    }
+
+    fun clearError() {
+        _lastError.value = null
+    }
+
+    fun toggleFavourite(track: Track) {
+        serviceScope.launch(Dispatchers.IO) {
+            database.trackDao().setFavourite(track.id, !track.isFavourite)
+        }
+    }
+
+    private fun loadAndPlayTrack(track: Track, autoStart: Boolean, seekMs: Long = 0L) {
+        val ok = loadTrackIntoEngine(track, seekMs, autoStart)
+        if (ok) {
+            onActiveTrackChanged(track, resetPlayStats = true)
+            preloadNextIfEnabled()
+        } else {
+            _lastError.value = "Unable to decode ${track.title}."
+        }
+        saturnPlayer.notifyStateChanged()
+        pushWidgetUpdate(force = true)
+    }
+
+    private fun loadTrackIntoEngine(track: Track, seekMs: Long, autoStart: Boolean): Boolean {
+        if (!engineReady) return false
+        val uri = Uri.parse(track.uri)
+        val ext = guessExt(uri).ifEmpty { track.mimeType.substringAfterLast('/', "") }
+        return try {
+            contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                val loaded = NativeEngine.loadTrackFd(pfd.fd, 0L, pfd.statSize, ext)
+                if (!loaded) return false
+                currentPlayingUri = track.uri
+                currentPlayingTrackId = track.id
+                preloadedForUri = null
+                abStartSec = -1.0
+                abEndSec = -1.0
+                _abLoopState.value = Pair(-1.0, -1.0)
+                NativeEngine.setABLoop(-1.0, -1.0)
+                if (seekMs > 0L) NativeEngine.seek(seekMs / 1000.0)
+                NativeEngine.setSource(NativeEngine.SOURCE_PLAYER)
+                if (autoStart && requestAudioFocus()) {
+                    NativeEngine.play()
+                    _isPlaying.value = true
+                } else {
+                    _isPlaying.value = false
+                }
+                true
+            } ?: false
+        } catch (_: Exception) {
+            false
+        }
+    }
+
+    private fun preloadNextIfEnabled() {
+        if (!engineReady || !currentSettings.gaplessEnabled) return
+        val next = queue.peekNextTrack() ?: return
+        if (next.uri == preloadedForUri) return
+        try {
+            val uri = Uri.parse(next.uri)
+            val ext = guessExt(uri)
+            contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                if (NativeEngine.preloadNextFd(pfd.fd, 0L, pfd.statSize, ext)) {
+                    preloadedForUri = next.uri
+                }
+            }
+        } catch (_: Exception) {
+            // Silently ignore preload errors; fallback occurs at track end
+        }
+    }
+
+    private fun onActiveTrackChanged(track: Track, resetPlayStats: Boolean) {
+        _currentTrack.value = track
+        _queueIndex.value = queue.currentIndex
+        currentPlayingUri = track.uri
+        currentPlayingTrackId = track.id
+        if (resetPlayStats) {
+            playingSinceMs = System.currentTimeMillis()
+            playCountedForCurrent = false
+        }
+        loadLyricsForTrack(track)
+        persistResumeState(0L)
+    }
+
+    private fun loadLyricsForTrack(track: Track) {
+        serviceScope.launch(Dispatchers.IO) {
+            val parsed = mutableListOf<LyricLine>()
+            if (track.folderPath.isNotBlank()) {
+                val dir = File(track.folderPath)
+                if (dir.isDirectory) {
+                    val baseName = track.title.trim()
+                    val candidate = dir.listFiles()?.firstOrNull { f ->
+                        f.extension.equals("lrc", ignoreCase = true) &&
+                            (f.nameWithoutExtension.equals(baseName, ignoreCase = true) ||
+                                f.nameWithoutExtension.contains(baseName, ignoreCase = true))
+                    }
+                    if (candidate != null && candidate.canRead()) {
+                        runCatching { parsed.addAll(LrcParser.parse(candidate.readText())) }
+                    }
+                }
+            }
+            _lyrics.value = parsed
+        }
+    }
+
+    private fun refreshOutputRoute(applyAutoPreset: Boolean) {
+        val outputs = audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS)
+        val detected = when {
+            outputs.any {
+                it.type == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                    it.type == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                    it.type == AudioDeviceInfo.TYPE_BLE_SPEAKER
+            } -> AudioOutputType.BLUETOOTH
+            outputs.any {
+                it.type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                    it.type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                    it.type == AudioDeviceInfo.TYPE_USB_HEADSET ||
+                    it.type == AudioDeviceInfo.TYPE_USB_DEVICE
+            } -> AudioOutputType.WIRED
+            else -> AudioOutputType.SPEAKER
+        }
+        val changed = detected != _activeOutput.value
+        _activeOutput.value = detected
+        if (applyAutoPreset && changed && currentSettings.autoOutputPreset) {
+            val presetId = activePresetMap[detected] ?: return
+            val all = PresetStore.BUILT_IN_PRESETS + userPresets
+            all.firstOrNull { it.id == presetId }?.let { applyPreset(it) }
+        }
+    }
+
+    private fun applyEffectiveGain() {
+        if (!engineReady || sleepFading) return
+        val g = if (ducked) userGain * 0.25f else userGain
+        NativeEngine.setParam(ParamId.OUTPUT_GAIN, g)
+    }
+
+    private fun requestAudioFocus(): Boolean {
+        if (hasFocus) return true
+        val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+            )
+            .setAcceptsDelayedFocusGain(true)
+            .setOnAudioFocusChangeListener(focusChangeListener, mainHandler)
+            .build()
+        focusRequest = req
+        val res = audioManager.requestAudioFocus(req)
+        hasFocus = res == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        return hasFocus
+    }
+
+    private fun abandonAudioFocus() {
+        focusRequest?.let { audioManager.abandonAudioFocusRequest(it) }
+        hasFocus = false
+    }
+
+    private fun persistResumeState(positionMs: Long) {
+        val uris = queue.tracks.map { it.uri }
+        val idx = queue.currentIndex
+        if (uris.isEmpty()) return
+        serviceScope.launch(Dispatchers.IO) {
+            presetStore.saveResumeState(ResumeState(uris, idx, positionMs.coerceAtLeast(0L)))
+        }
+    }
+
+    private fun pushWidgetUpdate(force: Boolean) {
+        val now = System.currentTimeMillis()
+        if (!force && now - lastWidgetPushMs < 4000L) return
+        lastWidgetPushMs = now
+        val track = _currentTrack.value
+        SaturnWidgetProvider.updateAll(
+            context = this,
+            title = track?.title ?: "Saturn",
+            artist = track?.displayArtist ?: "Tap to play",
+            isPlaying = _isPlaying.value
+        )
+    }
+
+    private fun guessExt(uri: Uri): String {
+        val s = uri.lastPathSegment?.lowercase(Locale.US) ?: ""
+        return if (s.contains('.')) s.substringAfterLast('.') else ""
+    }
+}

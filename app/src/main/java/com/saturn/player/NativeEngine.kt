@@ -92,12 +92,13 @@ object NativeEngine {
         val xruns: Int,
         val ringUnderruns: Int,
         val latencyFrames: Int,
-        val perfLoad: Float
+        val perfLoad: Float,
+        val ringFillRatio: Float = 0f
     )
 
     private val levelsBuf = FloatArray(5)
     private val transportBuf = DoubleArray(5)
-    private val outputBuf = FloatArray(8)
+    private val outputBuf = FloatArray(9)
 
     // Lifecycle & Tone test
     fun create() = nativeCreate()
@@ -170,7 +171,8 @@ object NativeEngine {
             xruns = outputBuf[4].toInt(),
             ringUnderruns = outputBuf[5].toInt(),
             latencyFrames = outputBuf[6].toInt(),
-            perfLoad = outputBuf[7]
+            perfLoad = outputBuf[7],
+            ringFillRatio = outputBuf[8]
         )
     }
     fun trackInfoJson(): String = nativeGetTrackInfoJson()

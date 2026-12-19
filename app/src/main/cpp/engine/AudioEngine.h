@@ -26,7 +26,8 @@ struct OutputInfo {
     int32_t xruns = -1;
     int32_t ringUnderruns = 0;
     int32_t latencyFrames = 0;
-    float perfLoad = 0.0f;    // callback time / buffer duration budget (0..1+)
+    float perfLoad = 0.0f;      // callback time / buffer duration budget (0..1+)
+    float ringFillRatio = 0.0f; // 0..1 ring buffer occupancy
 };
 
 class AudioEngine : public oboe::AudioStreamDataCallback,

@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Subtle silver sphere -->
+    <path android:pathData="M54,37a17,17 0 1,0 0,34a17,17 0 1,0 0,-34z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:type="radial"
+                android:centerX="47"
+                android:centerY="46"
+                android:gradientRadius="26">
+                <item android:color="#F1F4F9" android:offset="0" />
+                <item android:color="#B7C0CE" android:offset="0.55" />
+                <item android:color="#5F6B80" android:offset="1" />
+            </gradient>
+        </aapt:attr>
+    </path>
+    <!-- Tilted silver Saturn ring (front arc) -->
+    <group
+        android:pivotX="54"
+        android:pivotY="54"
+        android:rotation="-22">
+        <path
+            android:pathData="M22,54a32,9.5 0 1,0 64,0a32,9.5 0 1,0 -64,0z"
+            android:fillColor="#00000000"
+            android:strokeColor="#DDE3EC"
+            android:strokeWidth="2.8" />
+        <path
+            android:pathData="M28,54a26,7.2 0 1,0 52,0"
+            android:fillColor="#00000000"
+            android:strokeColor="#F1F4F9"
+            android:strokeWidth="1.2"
+            android:strokeAlpha="0.65" />
+    </group>
+</vector>

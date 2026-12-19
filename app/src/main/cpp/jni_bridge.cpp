@@ -257,11 +257,13 @@ JNIEXPORT jint JNICALL Java_com_saturn_player_NativeEngine_nativeGetXruns(JNIEnv
 }
 
 JNIEXPORT void JNICALL Java_com_saturn_player_NativeEngine_nativeGetOutputInfo(
-    JNIEnv* env, jobject, jfloatArray out8) {
-    // [sr, burst, bufSize, sharing(0=excl,1=shared), xruns, underruns, latencyFrames, perfLoad]
-    if (!gEngine || !out8 || env->GetArrayLength(out8) < 8) return;
+    JNIEnv* env, jobject, jfloatArray outArr) {
+    // [sr, burst, bufSize, sharing(0=excl,1=shared), xruns, underruns, latencyFrames, perfLoad, ringFill]
+    if (!gEngine || !outArr) return;
+    const jsize len = env->GetArrayLength(outArr);
+    if (len < 8) return;
     const auto oi = gEngine->outputInfo();
-    jfloat vals[8] = {
+    jfloat vals[9] = {
         static_cast<float>(oi.sampleRate),
         static_cast<float>(oi.framesPerBurst),
         static_cast<float>(oi.bufferSizeFrames),
@@ -269,9 +271,10 @@ JNIEXPORT void JNICALL Java_com_saturn_player_NativeEngine_nativeGetOutputInfo(
         static_cast<float>(oi.xruns),
         static_cast<float>(oi.ringUnderruns),
         static_cast<float>(oi.latencyFrames),
-        oi.perfLoad
+        oi.perfLoad,
+        oi.ringFillRatio
     };
-    env->SetFloatArrayRegion(out8, 0, 8, vals);
+    env->SetFloatArrayRegion(outArr, 0, len >= 9 ? 9 : 8, vals);
 }
 
 JNIEXPORT jstring JNICALL Java_com_saturn_player_NativeEngine_nativeGetTrackInfoJson(

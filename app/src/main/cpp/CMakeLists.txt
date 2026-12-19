@@ -29,6 +29,7 @@ set(SATURN_SOURCES
     dsp/DynamicsDsp.cpp
     dsp/ConvolverDsp.cpp
     dsp/LookaheadLimiter.cpp
+    dsp/TimeStretch.cpp
     dsp/DspChain.cpp
 )
 

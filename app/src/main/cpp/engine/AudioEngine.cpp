@@ -225,6 +225,7 @@ OutputInfo AudioEngine::outputInfo() {
     info.ringUnderruns = mPlayer.underruns();
     info.latencyFrames = mChain.totalLatencySamples();
     info.perfLoad = mPerfLoad.load(std::memory_order_relaxed);
+    info.ringFillRatio = mPlayer.ringFillRatio();
     return info;
 }
 
