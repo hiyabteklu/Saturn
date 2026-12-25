@@ -58,7 +58,7 @@ import com.saturn.player.ui.theme.SaturnType
 import kotlinx.coroutines.launch
 
 enum class LibraryFilter(val label: String) {
-    TRACKS("Tracks"),
+    TRACKS("Songs"),
     ALBUMS("Albums"),
     ARTISTS("Artists"),
     FOLDERS("Folders"),
@@ -83,8 +83,10 @@ fun LibraryScreen(
     onCreatePlaylist: (String) -> Unit,
     onRequestImportM3u: () -> Unit,
     onRescan: () -> Unit,
+    recentlyAddedCount: Int = 0,
+    onOpenFavourites: () -> Unit = {},
+    onOpenRecentlyAdded: () -> Unit = {},
     initialTab: Int = 0,
-    onOpenDrawer: () -> Unit = {},
     contentPadding: PaddingValues
 ) {
     val palette = SaturnTheme.palette
@@ -125,32 +127,24 @@ fun LibraryScreen(
                         end = SaturnSpace.lg
                     )
             ) {
-                // Large glass search field + drawer menu button
+                // Large glass search field in top bar
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .glass(cornerRadius = 18.dp)
+                        .padding(horizontal = 14.dp, vertical = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    GlassIconButton(size = 44.dp, onClick = onOpenDrawer, contentDescription = "Open menu") {
-                        Icon(SaturnIcons.Menu, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(19.dp))
-                    }
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .glass(cornerRadius = 18.dp)
-                            .padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Icon(
-                            imageVector = SaturnIcons.Search,
-                            contentDescription = "Search library",
-                            tint = palette.textTertiary,
-                            modifier = Modifier.size(18.dp)
-                        )
+                    Icon(
+                        imageVector = SaturnIcons.Search,
+                        contentDescription = "Search library",
+                        tint = palette.textTertiary,
+                        modifier = Modifier.size(18.dp)
+                    )
                     Box(modifier = Modifier.weight(1f)) {
                         if (query.isEmpty()) {
-                            Text("Search tracks, albums, artists", style = SaturnType.Body, color = palette.textTertiary)
+                            Text("Search songs, albums, artists", style = SaturnType.Body, color = palette.textTertiary)
                         }
                         BasicTextField(
                             value = query,
@@ -168,7 +162,6 @@ fun LibraryScreen(
                             tint = palette.textSecondary,
                             modifier = Modifier.size(20.dp).saturnClickable(shape = RoundedCornerShape(8.dp)) { query = "" }
                         )
-                    }
                     }
                 }
 
@@ -331,6 +324,7 @@ fun LibraryScreen(
                     }
 
                     LibraryFilter.PLAYLISTS -> {
+                        val favTracks = remember(tracks) { tracks.filter { it.isFavourite } }
                         Row(
                             modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -343,6 +337,31 @@ fun LibraryScreen(
                             contentPadding = PaddingValues(bottom = bottomPad),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
+                            item(key = "virtual_favourites") {
+                                GroupRow(
+                                    title = "Favourites",
+                                    subtitle = "${favTracks.size} tracks",
+                                    artUri = null,
+                                    icon = SaturnIcons.HeartFilled,
+                                    onClick = {
+                                        if (isTablet) selectedTwoPaneGroup = "Favourites" to favTracks
+                                        else onOpenFavourites()
+                                    }
+                                )
+                            }
+                            item(key = "virtual_recently_added") {
+                                val recentList = remember(tracks) { tracks.sortedByDescending { it.id }.take(50) }
+                                GroupRow(
+                                    title = "Recently added",
+                                    subtitle = "${recentlyAddedCount.takeIf { it > 0 } ?: recentList.size} tracks",
+                                    artUri = null,
+                                    icon = SaturnIcons.Timer,
+                                    onClick = {
+                                        if (isTablet) selectedTwoPaneGroup = "Recently added" to recentList
+                                        else onOpenRecentlyAdded()
+                                    }
+                                )
+                            }
                             items(playlists, key = { it.id }) { pl ->
                                 GroupRow(
                                     title = pl.name,

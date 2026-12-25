@@ -246,8 +246,28 @@ void testSpatialSuite() {
     const double outSubRms = rmsStereo(sub, 8192);
     assert(outSubRms < inSubRms * 0.25);
 
-    std::printf("[PASS] SaturnSpatialSuiteDsp (IACC=%.3f, ZBass harm/fund=%.2f, speaker 25Hz atten=%.2fx)\n",
-                iacc, eHarm / eFund, outSubRms / inSubRms);
+    // 4. All-zero controls on headphone target leave the signal strictly unchanged
+    dsp.reset();
+    dsp.setTarget(saturn::SurroundTarget::Headphone);
+    dsp.setZBass(0.0f);
+    dsp.setZTreble(0.0f);
+    dsp.setZSurround(0.0f);
+    dsp.setZBoost(0.0f);
+    std::vector<float> zeroIn(4096 * 2);
+    for (int i = 0; i < 4096; ++i) {
+        zeroIn[2 * i] = 0.35f * static_cast<float>(std::sin(kTwoPi * 440.0 * i / kSr));
+        zeroIn[2 * i + 1] = -0.25f * static_cast<float>(std::cos(kTwoPi * 1200.0 * i / kSr));
+    }
+    auto zeroOut = zeroIn;
+    dsp.process(zeroOut.data(), 4096);
+    double zeroMaxDiff = 0.0;
+    for (size_t i = 0; i < zeroIn.size(); ++i) {
+        zeroMaxDiff = std::max(zeroMaxDiff, std::fabs(double(zeroIn[i]) - double(zeroOut[i])));
+    }
+    assert(zeroMaxDiff < 1e-6);
+
+    std::printf("[PASS] SaturnSpatialSuiteDsp (IACC=%.3f, ZBass harm/fund=%.2f, speaker 25Hz atten=%.2fx, allZeroDiff=%.2e)\n",
+                iacc, eHarm / eFund, outSubRms / inSubRms, zeroMaxDiff);
 }
 
 void testCrystal() {

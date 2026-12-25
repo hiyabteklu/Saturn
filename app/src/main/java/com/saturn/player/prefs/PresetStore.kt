@@ -87,7 +87,10 @@ class PresetStore(private val context: Context) {
         val EQ_LAYOUT_COUNTS = listOf(5, 10, 15, 20, 31)
 
         val EQ_5_FREQS = floatArrayOf(60f, 240f, 1000f, 3400f, 10000f)
-        val EQ_10_FREQS = floatArrayOf(60f, 100f, 240f, 500f, 1000f, 1800f, 3400f, 5700f, 9000f, 13000f)
+        // Exact match to saturn::ParametricEq::kIsoFreqs in app/src/main/cpp/dsp/ParametricEq.h
+        val EQ_10_FREQS = floatArrayOf(31f, 62f, 125f, 250f, 500f, 1000f, 2000f, 4000f, 8000f, 16000f)
+        val SATURN_V_EARPHONES = listOf(5.5f, 3.5f, 0f, -3f, -6f, -6f, -1.5f, 2f, 6f, 8.5f)
+        val SATURN_V_SPEAKER = listOf(0f, 0f, 2f, -1f, -2f, -1f, 0f, 2f, 3f, 2f)
         val EQ_15_FREQS = floatArrayOf(
             40f, 63f, 100f, 160f, 250f, 400f, 630f, 1000f,
             1600f, 2500f, 4000f, 6300f, 10000f, 13000f, 16000f
@@ -186,40 +189,61 @@ class PresetStore(private val context: Context) {
 
         val BUILT_IN_PRESETS: List<SoundPreset> = listOf(
             SoundPreset(
+                id = "builtin_saturn_v",
+                name = "Saturn V",
+                builtIn = true,
+                params = mapOf(
+                    "enhancement_enabled" to 1f,
+                    "ab_loudness_match" to 0f,
+                    "power_enabled" to 0f,
+                    "crystal_enabled" to 0f,
+                    "clarity_enabled" to 0f,
+                    "sub_bass_enabled" to 0f,
+                    "spatial_enabled" to 0f,
+                    "dynamics_enabled" to 0f,
+                    "agc_enabled" to 0f,
+                    "convolver_enabled" to 0f,
+                    "spatial_suite_enabled" to 1f,
+                    "z_surround" to 16f,
+                    "z_bass" to 0f,
+                    "z_treble" to 0f,
+                    "z_boost" to 0f,
+                    "reverb_enabled" to 1f,
+                    "reverb_mode" to 0f,
+                    "reverb_level" to 10f,
+                    "reverb_depth" to 40f,
+                    "eq_enabled" to 1f,
+                    "eq_auto_preamp" to 1f,
+                    "eq_preamp_db" to 0f,
+                    "limiter_enabled" to 1f,
+                    "limiter_ceiling_db" to -1.0f,
+                    "limiter_release_ms" to 120f
+                ),
+                graphicEq10 = SATURN_V_EARPHONES
+            ),
+            SoundPreset(
                 id = "builtin_flat",
                 name = "Flat",
                 builtIn = true,
                 params = mapOf(
                     "enhancement_enabled" to 1f,
+                    "ab_loudness_match" to 0f,
+                    "power_enabled" to 0f,
+                    "crystal_enabled" to 0f,
                     "clarity_enabled" to 0f,
                     "sub_bass_enabled" to 0f,
                     "spatial_enabled" to 0f,
+                    "spatial_suite_enabled" to 0f,
+                    "reverb_enabled" to 0f,
                     "eq_enabled" to 1f,
                     "eq_auto_preamp" to 1f,
                     "dynamics_enabled" to 0f,
+                    "agc_enabled" to 0f,
                     "convolver_enabled" to 0f,
-                    "limiter_enabled" to 1f
+                    "limiter_enabled" to 1f,
+                    "limiter_ceiling_db" to -1.0f
                 ),
                 graphicEq10 = listOf(0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f, 0f)
-            ),
-            SoundPreset(
-                id = "builtin_bass_boost",
-                name = "Bass Boost",
-                builtIn = true,
-                params = mapOf(
-                    "enhancement_enabled" to 1f,
-                    "clarity_enabled" to 0f,
-                    "sub_bass_enabled" to 1f,
-                    "sub_bass_mix" to 0.48f,
-                    "sub_bass_input_hz" to 95f,
-                    "sub_bass_output_hz" to 52f,
-                    "spatial_enabled" to 0f,
-                    "eq_enabled" to 1f,
-                    "eq_auto_preamp" to 1f,
-                    "dynamics_enabled" to 0f,
-                    "convolver_enabled" to 0f
-                ),
-                graphicEq10 = listOf(5.5f, 4.5f, 2.5f, 0.5f, 0f, 0f, 0.5f, 1.0f, 1.0f, 0.5f)
             ),
             SoundPreset(
                 id = "builtin_vocal",
@@ -227,18 +251,54 @@ class PresetStore(private val context: Context) {
                 builtIn = true,
                 params = mapOf(
                     "enhancement_enabled" to 1f,
-                    "clarity_enabled" to 1f,
-                    "clarity_process" to 0.30f,
-                    "clarity_amount" to 0.25f,
+                    "ab_loudness_match" to 0f,
+                    "power_enabled" to 0f,
+                    "crystal_enabled" to 0f,
+                    "clarity_enabled" to 0f,
                     "sub_bass_enabled" to 0f,
                     "spatial_enabled" to 0f,
+                    "spatial_suite_enabled" to 1f,
+                    "z_surround" to 12f,
+                    "z_bass" to 0f,
+                    "z_treble" to 0f,
+                    "z_boost" to 0f,
+                    "reverb_enabled" to 0f,
                     "eq_enabled" to 1f,
                     "eq_auto_preamp" to 1f,
-                    "dynamics_enabled" to 1f,
-                    "dynamics_amount" to 0.25f,
-                    "dynamics_mid_db" to 1.5f
+                    "dynamics_enabled" to 0f,
+                    "agc_enabled" to 0f,
+                    "limiter_enabled" to 1f,
+                    "limiter_ceiling_db" to -1.0f
                 ),
                 graphicEq10 = listOf(-1.5f, -1.0f, -0.5f, 1.0f, 2.5f, 3.5f, 3.0f, 1.5f, 0.5f, 0f)
+            ),
+            SoundPreset(
+                id = "builtin_bass_boost",
+                name = "Bass",
+                builtIn = true,
+                params = mapOf(
+                    "enhancement_enabled" to 1f,
+                    "ab_loudness_match" to 0f,
+                    "power_enabled" to 0f,
+                    "crystal_enabled" to 0f,
+                    "clarity_enabled" to 0f,
+                    "sub_bass_enabled" to 0f,
+                    "spatial_enabled" to 0f,
+                    "spatial_suite_enabled" to 1f,
+                    "z_surround" to 16f,
+                    "z_bass" to 25f,
+                    "z_treble" to 0f,
+                    "z_boost" to 0f,
+                    "reverb_enabled" to 0f,
+                    "eq_enabled" to 1f,
+                    "eq_auto_preamp" to 1f,
+                    "dynamics_enabled" to 0f,
+                    "agc_enabled" to 0f,
+                    "convolver_enabled" to 0f,
+                    "limiter_enabled" to 1f,
+                    "limiter_ceiling_db" to -1.0f
+                ),
+                graphicEq10 = listOf(6.0f, 5.0f, 2.5f, 0f, -1.5f, -1.5f, 0f, 1.5f, 2.5f, 2.0f)
             ),
             SoundPreset(
                 id = "builtin_rock",
@@ -356,7 +416,7 @@ class PresetStore(private val context: Context) {
             defaultSleepMinutes = p[K_DEFAULT_SLEEP_MIN] ?: 30,
             openPlayerOnLaunch = ext.optBoolean("openPlayer", false),
             bitPerfectEnabled = p[K_BIT_PERFECT] ?: false,
-            autoOutputPreset = p[K_AUTO_OUTPUT_PRESET] ?: true,
+            autoOutputPreset = p[K_AUTO_OUTPUT_PRESET] ?: false,
             nativeSampleRateEnabled = ext.optBoolean("nativeSr", true),
             dsdTargetRateHz = ext.optInt("dsdRate", 88200),
             safeStartVolume = ext.optDouble("safeVol", 0.2).toFloat().coerceIn(0.05f, 0.8f),
@@ -408,9 +468,9 @@ class PresetStore(private val context: Context) {
 
     val outputPresetMapFlow: Flow<Map<AudioOutputType, String>> = context.saturnDataStore.data.map { p ->
         mapOf(
-            AudioOutputType.SPEAKER to (p[K_PRESET_SPEAKER] ?: "builtin_flat"),
-            AudioOutputType.WIRED to (p[K_PRESET_WIRED] ?: "builtin_headphone_crystal"),
-            AudioOutputType.BLUETOOTH to (p[K_PRESET_BT] ?: "builtin_bass_boost")
+            AudioOutputType.SPEAKER to (p[K_PRESET_SPEAKER] ?: "builtin_saturn_v"),
+            AudioOutputType.WIRED to (p[K_PRESET_WIRED] ?: "builtin_saturn_v"),
+            AudioOutputType.BLUETOOTH to (p[K_PRESET_BT] ?: "builtin_saturn_v")
         )
     }
 

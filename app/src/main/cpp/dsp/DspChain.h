@@ -50,9 +50,14 @@ public:
     // One-tap Saturn Signature preset configurator for a given output class.
     static void applySignatureToParams(ParamStore& params, OutputClass cls);
 
-    // U10: Master effects toggle helper (control thread only).
-    // First enable seeds Signature defaults (Power/Spatial/Crystal on, room off, AGC on,
-    // loudness-matched A/B on, limiter on). Subsequent OFF->ON restores the user's last edits.
+    // S2: Curated "Saturn V" default sound for the given output class.
+    // Turns heavy engines/AGC/AB loudness match OFF; enables EQ + subtle space on non-speaker outputs.
+    static void applySaturnVToParams(ParamStore& params, OutputClass cls);
+
+    // Master effects toggle helper (control thread only).
+    // First enable seeds Saturn V defaults (heavy engines OFF, limiter -1.0 dBFS ON,
+    // subtle space on earphones/headphones and off on phone speaker).
+    // Subsequent OFF->ON restores the user's last edits.
     void toggleMasterEffects(ParamStore& params, bool enable, OutputClass cls);
     void markEffectsSeeded(bool seeded = true) { mEffectsSeeded = seeded; }
     bool effectsSeeded() const { return mEffectsSeeded; }
@@ -102,13 +107,13 @@ private:
     LoudnessMatcher mLoudnessMatcher;
 
     std::atomic<float> mReplayGainLinear{1.0f};
-    std::atomic<float> mOutputGainTarget{0.2f};
+    std::atomic<float> mOutputGainTarget{1.0f};
     std::atomic<float> mBalanceTarget{0.0f};  // -1..+1
     std::atomic<bool> mMonoOutput{false};
     std::atomic<bool> mBitPerfectBypass{false};
     std::atomic<bool> mSignatureActive{false};
     std::atomic<bool> mAbBypass{false};
-    std::atomic<bool> mAbLoudnessMatch{true};
+    std::atomic<bool> mAbLoudnessMatch{false};
     std::atomic<bool> mResetRequested{false};
 
     // Control-thread-only U10 snapshot for master effects toggle

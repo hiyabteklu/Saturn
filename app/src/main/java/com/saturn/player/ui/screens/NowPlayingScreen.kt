@@ -8,14 +8,19 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -29,10 +34,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.saturn.player.NativeEngine.ParamId
 import com.saturn.player.data.LrcParser
 import com.saturn.player.data.LyricLine
@@ -104,11 +112,13 @@ fun NowPlayingScreen(
     onToggleABLoop: () -> Unit,
     onSetParam: (ParamId, Float) -> Unit,
     onOpenCarMode: () -> Unit,
+    onBack: (() -> Unit)? = null,
     contentPadding: PaddingValues
 ) {
     val palette = SaturnTheme.palette
     var sheetExpanded by remember { mutableStateOf(false) }
     var sheetTab by remember { mutableIntStateOf(0) } // 0=Queue, 1=Lyrics, 2=Quick Sound
+    var showOverflowMenu by remember { mutableStateOf(false) }
     var seeking by remember { mutableStateOf(false) }
     var seekFraction by remember { mutableFloatStateOf(0f) }
     var pendingSeekSec by remember { mutableStateOf<Double?>(null) }
@@ -138,16 +148,30 @@ fun NowPlayingScreen(
             ),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        // Top micro bar (Car mode, Sleep, Speed)
+        // Top bar: Back, Speed (and active sleep indicator), Overflow menu (Sleep timer & Car mode)
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            GlassIconButton(size = 40.dp, onClick = onOpenCarMode, contentDescription = "Open car mode") {
-                Icon(SaturnIcons.Car, contentDescription = null, tint = palette.textTitle, modifier = Modifier.size(18.dp))
+            if (onBack != null) {
+                GlassIconButton(size = 40.dp, onClick = onBack, contentDescription = "Back") {
+                    Icon(SaturnIcons.Back, contentDescription = null, tint = palette.textTitle, modifier = Modifier.size(18.dp))
+                }
+            } else {
+                Spacer(Modifier.size(40.dp))
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (sleepRemainingSec > 0) {
+                    GlassChip(
+                        text = "${(sleepRemainingSec + 59) / 60}m",
+                        selected = true,
+                        onClick = { showOverflowMenu = true },
+                        leadingContent = {
+                            Icon(SaturnIcons.Timer, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(14.dp))
+                        }
+                    )
+                }
                 GlassChip(
                     text = String.format(Locale.US, "%.2gx", playbackSpeed),
                     selected = playbackSpeed != 1f,
@@ -160,14 +184,9 @@ fun NowPlayingScreen(
                         Icon(SaturnIcons.Speed, contentDescription = null, tint = palette.textSecondary, modifier = Modifier.size(14.dp))
                     }
                 )
-                GlassChip(
-                    text = if (sleepRemainingSec > 0) "${(sleepRemainingSec + 59) / 60}m" else "Sleep",
-                    selected = sleepRemainingSec > 0,
-                    onClick = { onToggleSleep(if (sleepRemainingSec > 0) 0 else defaultSleepMinutes) },
-                    leadingContent = {
-                        Icon(SaturnIcons.Timer, contentDescription = null, tint = palette.textSecondary, modifier = Modifier.size(14.dp))
-                    }
-                )
+                GlassIconButton(size = 40.dp, onClick = { showOverflowMenu = true }, contentDescription = "More options") {
+                    Icon(SaturnIcons.More, contentDescription = null, tint = palette.textTitle, modifier = Modifier.size(18.dp))
+                }
             }
         }
 
@@ -530,6 +549,94 @@ fun NowPlayingScreen(
                                     }
                                 )
                             }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    if (showOverflowMenu) {
+        Dialog(
+            onDismissRequest = { showOverflowMenu = false },
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.56f))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { showOverflowMenu = false }
+                    )
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                GlassPanel(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        ),
+                    cornerRadius = SaturnShape.PanelRadius,
+                    contentPadding = 18.dp
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Now Playing", style = SaturnType.Title, color = palette.textPrimary)
+                            GlassIconButton(size = 34.dp, onClick = { showOverflowMenu = false }, contentDescription = "Close") {
+                                Icon(SaturnIcons.Close, contentDescription = null, tint = palette.textSecondary, modifier = Modifier.size(16.dp))
+                            }
+                        }
+                        Text(
+                            text = if (sleepRemainingSec > 0) "SLEEP TIMER (${(sleepRemainingSec + 59) / 60} MIN LEFT)" else "SLEEP TIMER",
+                            style = SaturnType.LabelCaps,
+                            color = palette.textTertiary
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            val opts = listOf(0 to "Off", 15 to "15m", defaultSleepMinutes to "${defaultSleepMinutes}m", 60 to "60m")
+                                .distinctBy { it.first }
+                            opts.forEach { (mins, lbl) ->
+                                val sel = (mins == 0 && sleepRemainingSec <= 0) ||
+                                    (mins > 0 && sleepRemainingSec > 0 && ((sleepRemainingSec + 59) / 60) in (mins - 2)..mins)
+                                GlassChip(
+                                    text = lbl,
+                                    selected = sel,
+                                    onClick = {
+                                        onToggleSleep(mins)
+                                        showOverflowMenu = false
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .saturnClickable(shape = RoundedCornerShape(14.dp)) {
+                                    showOverflowMenu = false
+                                    onOpenCarMode()
+                                }
+                                .padding(horizontal = 10.dp, vertical = 12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Icon(SaturnIcons.Car, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(20.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Car mode", style = SaturnType.BodyMedium, color = palette.textPrimary)
+                                Text("Large high-contrast playback controls", style = SaturnType.Caption, color = palette.textTertiary)
+                            }
+                            Icon(SaturnIcons.ChevronRight, contentDescription = null, tint = palette.textTertiary, modifier = Modifier.size(16.dp))
                         }
                     }
                 }

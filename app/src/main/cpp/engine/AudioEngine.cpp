@@ -35,16 +35,26 @@ AudioEngine::~AudioEngine() {
 }
 
 bool AudioEngine::open(int32_t preferredSampleRate) {
+    const bool bitPerfect = mParams.getBool(ParamId::BitPerfectMode) &&
+                            !mParams.getBool(ParamId::EnhancementEnabled);
+
     oboe::AudioStreamBuilder builder;
     builder.setDirection(oboe::Direction::Output)
-        ->setPerformanceMode(oboe::PerformanceMode::LowLatency)
-        ->setSharingMode(oboe::SharingMode::Exclusive)
         ->setFormat(oboe::AudioFormat::Float)
         ->setChannelCount(oboe::ChannelCount::Stereo)
         ->setUsage(oboe::Usage::Media)
         ->setContentType(oboe::ContentType::Music)
         ->setDataCallback(this)
         ->setErrorCallback(this);
+
+    if (bitPerfect) {
+        builder.setPerformanceMode(oboe::PerformanceMode::LowLatency)
+            ->setSharingMode(oboe::SharingMode::Exclusive);
+    } else {
+        builder.setPerformanceMode(oboe::PerformanceMode::None)
+            ->setSharingMode(oboe::SharingMode::Shared)
+            ->setSessionId(oboe::SessionId::Allocate);
+    }
 
     if (preferredSampleRate > 0) {
         builder.setSampleRate(preferredSampleRate);
@@ -62,30 +72,44 @@ bool AudioEngine::open(int32_t preferredSampleRate) {
     mStream->setBufferSizeInFrames(burst * 2);
     const int32_t bufSize = mStream->getBufferSizeInFrames();
     const int32_t sharing = (mStream->getSharingMode() == oboe::SharingMode::Exclusive) ? 0 : 1;
+    const int32_t sessionRaw = static_cast<int32_t>(mStream->getSessionId());
+    const int32_t sessionId = (!bitPerfect && sessionRaw > 0) ? sessionRaw : 0;
 
     mSampleRate.store(sr, std::memory_order_relaxed);
     mFramesPerBurst.store(burst, std::memory_order_relaxed);
     mBufferSizeFrames.store(bufSize, std::memory_order_relaxed);
     mSharingMode.store(sharing, std::memory_order_relaxed);
+    mAudioSessionId.store(sessionId, std::memory_order_relaxed);
+    mStreamIsBitPerfect.store(bitPerfect, std::memory_order_relaxed);
     mFtZInitialized.store(false, std::memory_order_relaxed);
 
     mChain.prepare(static_cast<double>(sr), kPrepareMaxFrames);
     mAnalyzer.prepare(static_cast<double>(sr));
     mPlayer.setOutputSampleRate(static_cast<double>(sr));
 
-    LOGI("opened: %d Hz, burst %d, buffer %d, sharing=%s", sr, burst, bufSize,
-         sharing == 0 ? "exclusive" : "shared");
+    LOGI("opened: %d Hz, burst %d, buffer %d, sharing=%s, session=%d, bitPerfect=%d",
+         sr, burst, bufSize, sharing == 0 ? "exclusive" : "shared", sessionId, bitPerfect ? 1 : 0);
     return true;
 }
 
 bool AudioEngine::start() {
     std::lock_guard<std::mutex> lock(mControlMutex);
-    if (mStream) return true;
+    const bool wantBitPerfect = mParams.getBool(ParamId::BitPerfectMode) &&
+                                !mParams.getBool(ParamId::EnhancementEnabled);
+    if (mStream && mStreamIsBitPerfect.load(std::memory_order_relaxed) == wantBitPerfect) {
+        return true;
+    }
+    if (mStream) {
+        mStream->requestStop();
+        mStream->close();
+        mStream.reset();
+        mAudioSessionId.store(0, std::memory_order_relaxed);
+    }
     mWantPlaying.store(true);
     mPhase = 0.0;
 
     int32_t desiredRate = 0;
-    if (mParams.getBool(ParamId::BitPerfectMode) && !mParams.getBool(ParamId::EnhancementEnabled)) {
+    if (wantBitPerfect) {
         const auto info = mPlayer.currentTrackInfo();
         if (info.sampleRate >= 44100 && info.sampleRate <= 192000) {
             desiredRate = info.sampleRate;
@@ -98,6 +122,7 @@ bool AudioEngine::start() {
         LOGE("requestStart failed: %s", oboe::convertToText(r));
         mStream->close();
         mStream.reset();
+        mAudioSessionId.store(0, std::memory_order_relaxed);
         return false;
     }
     return true;
@@ -111,6 +136,7 @@ void AudioEngine::stop() {
         mStream->close();
         mStream.reset();
     }
+    mAudioSessionId.store(0, std::memory_order_relaxed);
 }
 
 void AudioEngine::setGain(float g) {

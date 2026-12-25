@@ -114,6 +114,49 @@ void DspChain::applySignatureToParams(ParamStore& p, OutputClass cls) {
     p.set(ParamId::LimiterCeilingDb, prof.limiterCeilingDb);
 }
 
+void DspChain::applySaturnVToParams(ParamStore& p, OutputClass cls) {
+    const bool isPhoneSpeaker = (cls == OutputClass::PhoneSpeaker);
+
+    p.set(ParamId::EnhancementEnabled, 1.0f);
+    p.set(ParamId::BitPerfectMode, 0.0f);
+    p.set(ParamId::OutputClass, static_cast<float>(static_cast<int>(cls)));
+    p.set(ParamId::AbBypassSignature, 0.0f);
+    p.set(ParamId::AbLoudnessMatch, 0.0f);
+
+    // Heavy engines and levellers default OFF so Saturn matches reference loudness cleanly.
+    p.set(ParamId::PowerEnabled, 0.0f);
+    p.set(ParamId::CrystalEnabled, 0.0f);
+    p.set(ParamId::ClarityEnabled, 0.0f);
+    p.set(ParamId::SubBassEnabled, 0.0f);
+    p.set(ParamId::SpatialEnabled, 0.0f);
+    p.set(ParamId::DynamicsEnabled, 0.0f);
+    p.set(ParamId::AgcEnabled, 0.0f);
+    p.set(ParamId::ConvolverEnabled, 0.0f);
+
+    // Subtle space only on earphones/headphones/BT/DAC; strictly off on phone speaker.
+    p.set(ParamId::SpatialSuiteEnabled, isPhoneSpeaker ? 0.0f : 1.0f);
+    p.set(ParamId::SurroundVariant, static_cast<float>(static_cast<int>(SurroundVariant::Normal)));
+    p.set(ParamId::SurroundDistance, 50.0f);
+    p.set(ParamId::SurroundRoom, 45.0f);
+    p.set(ParamId::ZBass, 0.0f);
+    p.set(ParamId::ZTreble, 0.0f);
+    p.set(ParamId::ZBoost, 0.0f);
+    p.set(ParamId::ZSurround, isPhoneSpeaker ? 0.0f : 16.0f);
+
+    p.set(ParamId::ReverbEnabled, isPhoneSpeaker ? 0.0f : 1.0f);
+    p.set(ParamId::ReverbMode, static_cast<float>(static_cast<int>(ReverbMode::Room)));
+    p.set(ParamId::ReverbLevel, isPhoneSpeaker ? 0.0f : 10.0f);
+    p.set(ParamId::ReverbDepth, 40.0f);
+
+    // EQ + soft auto-preamp + safety limiter (-1.0 dBFS, 120 ms release) always last.
+    p.set(ParamId::EqEnabled, 1.0f);
+    p.set(ParamId::EqAutoPreamp, 1.0f);
+    p.set(ParamId::EqPreampDb, 0.0f);
+    p.set(ParamId::LimiterEnabled, 1.0f);
+    p.set(ParamId::LimiterCeilingDb, -1.0f);
+    p.set(ParamId::LimiterReleaseMs, 120.0f);
+}
+
 void DspChain::toggleMasterEffects(ParamStore& p, bool enable, OutputClass cls) {
     const int n = ParamStore::kCount;
     if (mSavedEffectParams.size() != static_cast<size_t>(n)) {
@@ -145,15 +188,10 @@ void DspChain::toggleMasterEffects(ParamStore& p, bool enable, OutputClass cls) 
     }
 
     if (!mEffectsSeeded) {
-        // First time master effects are turned ON: apply curated Signature defaults
-        // (room off, AGC on, loudness-matched A/B on, limiter on at safe ceiling, gain untouched).
-        applySignatureToParams(p, cls);
-        p.set(ParamId::ReverbEnabled, 0.0f);
-        p.set(ParamId::ConvolverEnabled, 0.0f);
-        p.set(ParamId::AgcEnabled, 1.0f);
-        p.set(ParamId::AbLoudnessMatch, 1.0f);
-        p.set(ParamId::LimiterEnabled, 1.0f);
-        p.set(ParamId::EqEnabled, 1.0f);
+        // First time master effects are turned ON: seed clean Saturn V defaults
+        // (AGC, Dynamics, Power, Crystal, Clarity, SubBass, A/B loudness match all OFF;
+        // subtle space only off phone speaker; limiter -1.0 dBFS always ON; gain untouched).
+        applySaturnVToParams(p, cls);
         mEffectsSeeded = true;
         for (int i = 0; i < n; ++i) {
             mSavedEffectParams[static_cast<size_t>(i)] = p.getByIndex(i);

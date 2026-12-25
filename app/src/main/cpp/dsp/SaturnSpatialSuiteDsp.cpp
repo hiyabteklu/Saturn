@@ -215,6 +215,12 @@ void SaturnSpatialSuiteDsp::processChunk(float* buf, int frames) {
     const double distNorm = static_cast<double>(mDistance.load(std::memory_order_relaxed)) * 0.01;
     const double roomScale = 0.65 + 0.85 * (static_cast<double>(mRoomSize.load(std::memory_order_relaxed)) * 0.01);
 
+    // Zero controls in headphone mode must be strictly unchanged (no crossover phase shift).
+    if (!speakerMode && !crossfading &&
+        bassAmt <= 0.005 && surrAmt <= 0.005 && trebAmt <= 0.005 && boostAmt <= 0.005) {
+        return;
+    }
+
     // Variant steering: Narrow (+-20 deg), Normal (+-30 deg), Wide (+-40 deg + bigger room)
     double itdMs = 0.27;
     double crossGain = 0.68; // ~-3.3 dB

@@ -21,6 +21,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -58,16 +59,353 @@ import com.saturn.player.ui.theme.SaturnShape
 import com.saturn.player.ui.theme.SaturnSpace
 import com.saturn.player.ui.theme.SaturnTheme
 import com.saturn.player.ui.theme.SaturnType
+import com.saturn.player.ui.components.GlassIconButton
 import java.util.Locale
 import kotlin.math.log10
 
 /**
- * Sound Studio screen (docs/DESIGN.md §7, docs/SIGNATURE_SOUND.md, docs/EFFECT_MODES.md):
- * Master switch + preset selector, signal-order ChainStrip, and
- * Signature | EQ | Enhance | Room | Output tabs.
+ * Clean single-page Sound screen (docs/SOUND_AND_NAV_PLAN.md N2).
+ * Order: on/off switch, output name, 4 preset chips (+ More presets),
+ * 10-band EQ, Bass / Treble / Space knobs (center = no change; Space 0 = off),
+ * and Advanced link to [SoundAdvancedScreen].
  */
 @Composable
 fun SoundScreen(
+    dsp: DspParamSnapshot,
+    eqSlots: List<EqSlotState>,
+    activeEqSlot: Int,
+    eqVersion: Int,
+    activeOutputClass: OutputClass,
+    activePresetId: String,
+    userPresets: List<SoundPreset>,
+    guardHint: GuardHintState? = null,
+    onDismissGuardHint: () -> Unit = {},
+    onApplyGuardFix: () -> Unit = {},
+    readSpectrum: (FloatArray) -> Int,
+    sampleEqCurve: (FloatArray, FloatArray) -> Unit,
+    onSetParam: (ParamId, Float) -> Unit,
+    onSetEqLayout: (Int) -> Unit,
+    onSetEqSlotBand: (Int, Float) -> Unit,
+    onResetEqFlat: () -> Unit,
+    onApplyPreset: (SoundPreset) -> Unit,
+    onSavePreset: (String) -> Unit,
+    onDeletePreset: (String) -> Unit,
+    onOpenAdvanced: () -> Unit,
+    contentPadding: PaddingValues
+) {
+    val palette = SaturnTheme.palette
+    var showMorePresets by remember { mutableStateOf(false) }
+    var bassTrim by remember(activePresetId, activeEqSlot) { mutableFloatStateOf(0f) }
+    var trebleTrim by remember(activePresetId, activeEqSlot) { mutableFloatStateOf(0f) }
+    val allPresets = remember(userPresets) { PresetStore.BUILT_IN_PRESETS + userPresets }
+    val topFour = remember { PresetStore.BUILT_IN_PRESETS.take(4) }
+    val currentSlot = eqSlots.getOrElse(activeEqSlot.coerceIn(0, 3)) { EqSlotState() }
+    val maxAbs = if (currentSlot.x2Range) 20f else 10f
+    val is10Band = currentSlot.bandCount == 10
+    val spaceValue = if (dsp.spatialSuiteEnabled) dsp.zSurround.coerceIn(0f, 100f) else 0f
+
+    val outputIcon = when (activeOutputClass) {
+        OutputClass.PHONE_SPEAKER -> SaturnIcons.Speaker
+        OutputClass.BLUETOOTH_EARBUDS, OutputClass.BLUETOOTH_SPEAKER -> SaturnIcons.Bluetooth
+        else -> SaturnIcons.Headphones
+    }
+
+    val curveBands = remember(eqVersion, currentSlot) {
+        PresetStore.EQ_10_FREQS.mapIndexed { idx, f ->
+            EqBandState(f, currentSlot.gainsDb.getOrElse(idx) { 0f }, 1.4f)
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(
+                top = contentPadding.calculateTopPadding() + SaturnSpace.md,
+                bottom = contentPadding.calculateBottomPadding() + SaturnSpace.xxl,
+                start = SaturnSpace.lg,
+                end = SaturnSpace.lg
+            ),
+        verticalArrangement = Arrangement.spacedBy(SaturnSpace.lg)
+    ) {
+        // 1. Master on/off switch
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text("Sound", style = SaturnType.TitleLarge, color = palette.textPrimary)
+                GlassSwitch(
+                    checked = dsp.enhancementEnabled,
+                    onCheckedChange = { onSetParam(ParamId.ENHANCEMENT_ENABLED, if (it) 1f else 0f) },
+                    contentDescription = "Sound processing on or off"
+                )
+            }
+            GlassChip(
+                text = "Advanced",
+                selected = false,
+                onClick = onOpenAdvanced
+            )
+        }
+
+        GuardHint(
+            hint = guardHint,
+            onDismiss = onDismissGuardHint,
+            onFix = onApplyGuardFix
+        )
+
+        // 2. Output name
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .glass(cornerRadius = 16.dp)
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Icon(outputIcon, contentDescription = null, tint = palette.textTitle, modifier = Modifier.size(18.dp))
+            Text(
+                text = activeOutputClass.label,
+                style = SaturnType.BodyMedium,
+                color = palette.textPrimary,
+                modifier = Modifier.weight(1f)
+            )
+            Text(
+                text = if (dsp.enhancementEnabled) "ACTIVE" else "BYPASSED",
+                style = SaturnType.LabelCaps,
+                color = if (dsp.enhancementEnabled) palette.textSecondary else palette.textDisabled
+            )
+        }
+
+        // 3. 4 preset chips + More presets
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            topFour.forEach { preset ->
+                GlassChip(
+                    text = preset.name,
+                    selected = preset.id == activePresetId,
+                    onClick = {
+                        bassTrim = 0f
+                        trebleTrim = 0f
+                        onApplyPreset(preset)
+                    }
+                )
+            }
+            GlassChip(
+                text = "More presets",
+                selected = topFour.none { it.id == activePresetId },
+                onClick = { showMorePresets = true }
+            )
+        }
+
+        // 4. 10-band EQ
+        GlassPanel(modifier = Modifier.fillMaxWidth(), glowActive = dsp.enhancementEnabled && dsp.eqEnabled) {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("10-BAND EQ (±${maxAbs.toInt()} dB)", style = SaturnType.LabelCaps, color = palette.textTertiary)
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        if (!is10Band) {
+                            Text(
+                                "USE 10-BAND",
+                                style = SaturnType.LabelCaps,
+                                color = palette.textPrimary,
+                                modifier = Modifier
+                                    .saturnClickable(shape = RoundedCornerShape(8.dp)) { onSetEqLayout(10) }
+                                    .padding(horizontal = 6.dp, vertical = 4.dp)
+                            )
+                        }
+                        Text(
+                            "RESET",
+                            style = SaturnType.LabelCaps,
+                            color = palette.textSecondary,
+                            modifier = Modifier
+                                .saturnClickable(shape = RoundedCornerShape(8.dp)) {
+                                    bassTrim = 0f
+                                    trebleTrim = 0f
+                                    onResetEqFlat()
+                                }
+                                .padding(horizontal = 6.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                EqCurveView(
+                    bands = curveBands,
+                    selectedBand = 0,
+                    eqVersion = eqVersion,
+                    sampleCurve = sampleEqCurve,
+                    readSpectrum = readSpectrum,
+                    onSelectBand = {},
+                    onBandChanged = { _, _, _, _ -> }
+                )
+
+                val displayFreqs = if (is10Band) PresetStore.EQ_10_FREQS else PresetStore.freqsForCount(currentSlot.bandCount)
+                displayFreqs.forEachIndexed { idx, freqHz ->
+                    val label = PresetStore.formatFreqLabel(freqHz)
+                    val gain = currentSlot.gainsDb.getOrElse(idx) { 0f }
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Text(
+                            label,
+                            style = SaturnType.NumeralSmall,
+                            color = palette.textTertiary,
+                            modifier = Modifier.width(34.dp)
+                        )
+                        GlassSlider(
+                            value = gain.coerceIn(-maxAbs, maxAbs),
+                            valueRange = -maxAbs..maxAbs,
+                            onValueChange = { db -> onSetEqSlotBand(idx, db) },
+                            modifier = Modifier.weight(1f),
+                            contentDescription = "$label Hz band"
+                        )
+                        Text(
+                            String.format(Locale.US, "%+.1f", gain),
+                            style = SaturnType.NumeralSmall,
+                            color = palette.textSecondary,
+                            modifier = Modifier.width(38.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        // 5. Bass, Treble, Space knobs (center = no change; Space: 0 = off)
+        GlassPanel(modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                RotaryKnob(
+                    label = "Bass",
+                    value = bassTrim,
+                    valueRange = -6f..6f,
+                    defaultValue = 0f,
+                    centerDetent = true,
+                    valueText = if (kotlin.math.abs(bassTrim) < 0.05f) "0.0 dB" else String.format(Locale.US, "%+.1f dB", bassTrim),
+                    enabled = dsp.enhancementEnabled,
+                    onValueChange = { next ->
+                        val delta = next - bassTrim
+                        bassTrim = next
+                        if (is10Band) {
+                            listOf(0 to 1.0f, 1 to 0.85f, 2 to 0.5f).forEach { (band, w) ->
+                                val cur = currentSlot.gainsDb.getOrElse(band) { 0f }
+                                onSetEqSlotBand(band, (cur + delta * w).coerceIn(-maxAbs, maxAbs))
+                            }
+                        } else {
+                            val cur = currentSlot.gainsDb.getOrElse(0) { 0f }
+                            onSetEqSlotBand(0, (cur + delta).coerceIn(-maxAbs, maxAbs))
+                        }
+                    }
+                )
+                RotaryKnob(
+                    label = "Treble",
+                    value = trebleTrim,
+                    valueRange = -6f..6f,
+                    defaultValue = 0f,
+                    centerDetent = true,
+                    valueText = if (kotlin.math.abs(trebleTrim) < 0.05f) "0.0 dB" else String.format(Locale.US, "%+.1f dB", trebleTrim),
+                    enabled = dsp.enhancementEnabled,
+                    onValueChange = { next ->
+                        val delta = next - trebleTrim
+                        trebleTrim = next
+                        if (is10Band) {
+                            listOf(7 to 0.5f, 8 to 0.85f, 9 to 1.0f).forEach { (band, w) ->
+                                val cur = currentSlot.gainsDb.getOrElse(band) { 0f }
+                                onSetEqSlotBand(band, (cur + delta * w).coerceIn(-maxAbs, maxAbs))
+                            }
+                        } else {
+                            val last = currentSlot.gainsDb.lastIndex.coerceAtLeast(0)
+                            val cur = currentSlot.gainsDb.getOrElse(last) { 0f }
+                            onSetEqSlotBand(last, (cur + delta).coerceIn(-maxAbs, maxAbs))
+                        }
+                    }
+                )
+                RotaryKnob(
+                    label = "Space",
+                    value = spaceValue,
+                    valueRange = 0f..100f,
+                    defaultValue = 0f,
+                    centerDetent = false,
+                    valueText = if (spaceValue < 0.5f) "Off" else "${spaceValue.toInt()}%",
+                    enabled = dsp.enhancementEnabled,
+                    onValueChange = { v ->
+                        if (v < 0.5f) {
+                            onSetParam(ParamId.SPATIAL_SUITE_ENABLED, 0f)
+                            onSetParam(ParamId.Z_SURROUND, 0f)
+                            onSetParam(ParamId.REVERB_ENABLED, 0f)
+                            onSetParam(ParamId.REVERB_LEVEL, 0f)
+                        } else {
+                            onSetParam(ParamId.SPATIAL_SUITE_ENABLED, 1f)
+                            onSetParam(ParamId.Z_SURROUND, v)
+                            onSetParam(ParamId.REVERB_ENABLED, 1f)
+                            onSetParam(ParamId.REVERB_LEVEL, (v * 0.625f).coerceIn(0f, 50f))
+                        }
+                    }
+                )
+            }
+        }
+
+        // Link to Advanced Sound controls
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .glass(cornerRadius = 18.dp)
+                .saturnClickable(shape = RoundedCornerShape(18.dp), onClick = onOpenAdvanced)
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text("Advanced", style = SaturnType.BodyMedium, color = palette.textPrimary)
+                Text(
+                    "Signature engines, EQ slots, dynamics, reverb, convolver, limiter & AGC",
+                    style = SaturnType.Caption,
+                    color = palette.textTertiary
+                )
+            }
+            Icon(SaturnIcons.ChevronRight, contentDescription = null, tint = palette.textTertiary, modifier = Modifier.size(18.dp))
+        }
+    }
+
+    if (showMorePresets) {
+        PresetsDialog(
+            allPresets = allPresets,
+            activePresetId = activePresetId,
+            onDismiss = { showMorePresets = false },
+            onApply = { p ->
+                bassTrim = 0f
+                trebleTrim = 0f
+                onApplyPreset(p)
+                showMorePresets = false
+            },
+            onSave = onSavePreset,
+            onDelete = onDeletePreset
+        )
+    }
+}
+
+/**
+ * Advanced Sound Studio screen holding all detailed DSP engine controls:
+ * Signature | EQ | Enhance | Room | Output.
+ */
+@Composable
+fun SoundAdvancedScreen(
     dsp: DspParamSnapshot,
     outputGain: Float,
     eqSlots: List<EqSlotState>,
@@ -103,6 +441,7 @@ fun SoundScreen(
     onDeletePreset: (String) -> Unit,
     onPickIr: () -> Unit,
     onClearIr: () -> Unit,
+    onBack: () -> Unit,
     contentPadding: PaddingValues
 ) {
     val palette = SaturnTheme.palette
@@ -147,14 +486,17 @@ fun SoundScreen(
             ),
         verticalArrangement = Arrangement.spacedBy(SaturnSpace.lg)
     ) {
-        // Master enhancement switch + preset chip
+        // Back + Master enhancement switch + preset chip
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("SOUND", style = SaturnType.TitleLarge, color = palette.textPrimary)
+                GlassIconButton(size = 40.dp, onClick = onBack, contentDescription = "Back to Sound") {
+                    Icon(SaturnIcons.Back, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(18.dp))
+                }
+                Text("ADVANCED", style = SaturnType.Title, color = palette.textPrimary)
                 GlassSwitch(
                     checked = dsp.enhancementEnabled,
                     onCheckedChange = { onSetParam(ParamId.ENHANCEMENT_ENABLED, if (it) 1f else 0f) },
@@ -829,7 +1171,7 @@ fun SoundScreen(
                 ) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
                         RotaryKnob(
-                            "Ceiling", dsp.limiterCeilingDb, -6f..0f, defaultValue = -0.1f,
+                            "Ceiling", dsp.limiterCeilingDb, -6f..0f, defaultValue = -1.0f,
                             valueText = String.format(Locale.US, "%.1f dB", dsp.limiterCeilingDb),
                             enabled = dsp.limiterEnabled,
                             onValueChange = { onSetParam(ParamId.LIMITER_CEILING_DB, it) }
@@ -943,65 +1285,88 @@ fun SoundScreen(
     }
 
     if (showPresets) {
-        var newName by remember { mutableStateOf("") }
-        Dialog(onDismissRequest = { showPresets = false }) {
-            GlassPanel(modifier = Modifier.fillMaxWidth(), cornerRadius = SaturnShape.PanelRadius) {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text("PRESETS", style = SaturnType.LabelCaps, color = palette.textTertiary)
-                    allPresets.forEach { p ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .glass(cornerRadius = 14.dp, selected = p.id == activePresetId)
-                                .saturnClickable(shape = RoundedCornerShape(14.dp)) {
-                                    onApplyPreset(p)
-                                    showPresets = false
-                                }
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(p.name, style = SaturnType.BodyMedium, color = palette.textPrimary)
-                            if (!p.builtIn) {
-                                Icon(
-                                    SaturnIcons.Trash,
-                                    contentDescription = "Delete ${p.name}",
-                                    tint = palette.danger,
-                                    modifier = Modifier.size(18.dp).saturnClickable(shape = RoundedCornerShape(6.dp)) { onDeletePreset(p.id) }
-                                )
-                            } else if (p.id == activePresetId) {
-                                Icon(SaturnIcons.Check, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(16.dp))
-                            }
-                        }
-                    }
+        PresetsDialog(
+            allPresets = allPresets,
+            activePresetId = activePresetId,
+            onDismiss = { showPresets = false },
+            onApply = { p ->
+                onApplyPreset(p)
+                showPresets = false
+            },
+            onSave = onSavePreset,
+            onDelete = onDeletePreset
+        )
+    }
+}
+
+@Composable
+private fun PresetsDialog(
+    allPresets: List<SoundPreset>,
+    activePresetId: String,
+    onDismiss: () -> Unit,
+    onApply: (SoundPreset) -> Unit,
+    onSave: (String) -> Unit,
+    onDelete: (String) -> Unit
+) {
+    val palette = SaturnTheme.palette
+    var newName by remember { mutableStateOf("") }
+    Dialog(onDismissRequest = onDismiss) {
+        GlassPanel(modifier = Modifier.fillMaxWidth(), cornerRadius = SaturnShape.PanelRadius) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("PRESETS", style = SaturnType.LabelCaps, color = palette.textTertiary)
+                allPresets.forEach { p ->
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .glass(cornerRadius = 14.dp, selected = p.id == activePresetId)
+                            .saturnClickable(shape = RoundedCornerShape(14.dp)) { onApply(p) }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .glass(cornerRadius = 12.dp)
-                                .padding(horizontal = 12.dp, vertical = 10.dp)
-                        ) {
-                            if (newName.isEmpty()) Text("Save current as...", style = SaturnType.Caption, color = palette.textTertiary)
-                            BasicTextField(
-                                value = newName,
-                                onValueChange = { newName = it },
-                                singleLine = true,
-                                textStyle = SaturnType.Caption.copy(color = palette.textPrimary),
-                                cursorBrush = SolidColor(palette.textPrimary),
-                                modifier = Modifier.fillMaxWidth()
+                        Text(p.name, style = SaturnType.BodyMedium, color = palette.textPrimary)
+                        if (!p.builtIn) {
+                            Icon(
+                                SaturnIcons.Trash,
+                                contentDescription = "Delete ${p.name}",
+                                tint = palette.danger,
+                                modifier = Modifier.size(18.dp).saturnClickable(shape = RoundedCornerShape(6.dp)) { onDelete(p.id) }
                             )
+                        } else if (p.id == activePresetId) {
+                            Icon(SaturnIcons.Check, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(16.dp))
                         }
-                        GlassChip("Save", selected = true, onClick = {
-                            if (newName.isNotBlank()) {
-                                onSavePreset(newName)
-                                newName = ""
-                            }
-                        })
                     }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .glass(cornerRadius = 12.dp)
+                            .padding(horizontal = 12.dp, vertical = 10.dp)
+                    ) {
+                        if (newName.isEmpty()) Text("Save current as...", style = SaturnType.Caption, color = palette.textTertiary)
+                        BasicTextField(
+                            value = newName,
+                            onValueChange = { newName = it },
+                            singleLine = true,
+                            textStyle = SaturnType.Caption.copy(color = palette.textPrimary),
+                            cursorBrush = SolidColor(palette.textPrimary),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    GlassChip("Save", selected = true, onClick = {
+                        if (newName.isNotBlank()) {
+                            onSave(newName)
+                            newName = ""
+                        }
+                    })
                 }
             }
         }

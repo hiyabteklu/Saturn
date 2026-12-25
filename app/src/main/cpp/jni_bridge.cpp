@@ -257,6 +257,10 @@ JNIEXPORT jint JNICALL Java_com_saturn_player_NativeEngine_nativeGetSampleRate(J
     return gEngine ? gEngine->sampleRate() : 0;
 }
 
+JNIEXPORT jint JNICALL Java_com_saturn_player_NativeEngine_nativeGetAudioSessionId(JNIEnv*, jobject) {
+    return gEngine ? gEngine->audioSessionId() : 0;
+}
+
 JNIEXPORT jint JNICALL Java_com_saturn_player_NativeEngine_nativeGetXruns(JNIEnv*, jobject) {
     return gEngine ? gEngine->deviceXruns() : -1;
 }

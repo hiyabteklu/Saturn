@@ -73,6 +73,7 @@ public:
 
     // Telemetry / UI readouts
     int32_t sampleRate() const { return mSampleRate.load(std::memory_order_relaxed); }
+    int32_t audioSessionId() const { return mAudioSessionId.load(std::memory_order_relaxed); }
     int32_t deviceXruns();
     int32_t ringUnderruns() const { return mPlayer.underruns(); }
     OutputInfo outputInfo();
@@ -95,7 +96,9 @@ private:
     std::atomic<int32_t> mSampleRate{48000};
     std::atomic<int32_t> mFramesPerBurst{192};
     std::atomic<int32_t> mBufferSizeFrames{384};
-    std::atomic<int32_t> mSharingMode{0};
+    std::atomic<int32_t> mSharingMode{1};
+    std::atomic<int32_t> mAudioSessionId{0};
+    std::atomic<bool> mStreamIsBitPerfect{false};
     std::atomic<float> mPerfLoad{0.0f};
     std::atomic<bool> mFtZInitialized{false};
 

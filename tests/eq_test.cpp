@@ -37,11 +37,15 @@ int main() {
     const double gainDb = 10.0 * std::log10(outSq / (24000.0 * 0.1 * 0.1 * 0.5));
     assert(std::fabs(gainDb - 12.0) < 0.5);
 
-    // 3. Auto-preamp lowers effective preamp by max positive boost
+    // 3. Auto-preamp lowers effective preamp by min(0.4 * maxBoostDb, 4.0)
     eq.setAutoPreamp(true);
     std::vector<float> trig(512 * 2, 0.0f);
     eq.process(trig.data(), 512);
-    assert(eq.effectivePreampDb() < -11.0f);
+    assert(std::fabs(eq.effectivePreampDb() - (-4.0f)) < 0.25f);
+
+    eq.setGraphicBand(5, 5.0f);  // +5 dB -> -2.0 dB auto preamp
+    eq.process(trig.data(), 512);
+    assert(std::fabs(eq.effectivePreampDb() - (-2.0f)) < 0.25f);
 
     // 4. Bypass stops processing cleanly
     eq.setBypass(true);

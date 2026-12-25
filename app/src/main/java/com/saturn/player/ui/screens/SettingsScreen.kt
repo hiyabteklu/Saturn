@@ -269,10 +269,10 @@ private fun buildAboutSections(): List<AboutSection> = listOf(
         title = "Loud enough, never too loud",
         body = "Automatic gain control keeps loudness steady between songs. A lookahead limiter, always the last stage, sees peaks before they arrive and holds them under the ceiling. Starting volume is kept low on purpose, to protect your ears.",
         specs = listOf(
-            "Final stage" to "lookahead limiter",
-            "Gain control" to "AGC",
-            "A/B comparison" to "loudness-matched",
-            "Default gain" to "0.2"
+            "Final stage" to "lookahead limiter (-1.0 dBFS)",
+            "Gain control" to "AGC (off by default)",
+            "A/B comparison" to "loudness-matched (off by default)",
+            "Default gain" to "1.0"
         )
     ),
     AboutSection(
@@ -327,7 +327,7 @@ fun SettingsScreen(
     onOpenDeveloperWorkbench: () -> Unit,
     onReplayTour: () -> Unit = {},
     onOpenTuneGuardSetting: () -> Unit = {},
-    onOpenDrawer: () -> Unit = {},
+    onWifiTransfer: () -> Unit = {},
     contentPadding: PaddingValues
 ) {
     val palette = SaturnTheme.palette
@@ -370,16 +370,7 @@ fun SettingsScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 item(key = "header") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        GlassIconButton(size = 44.dp, onClick = onOpenDrawer, contentDescription = "Open menu") {
-                            Icon(SaturnIcons.Menu, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(19.dp))
-                        }
-                        Text("Settings", style = SaturnType.TitleLarge, color = palette.textPrimary)
-                    }
+                    Text("Settings", style = SaturnType.TitleLarge, color = palette.textPrimary)
                 }
 
                 item(key = "search") {
@@ -456,6 +447,50 @@ fun SettingsScreen(
                         }
                     }
                 } else {
+                    item(key = "quick_actions") {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                QuickSettingsCard(
+                                    label = "Scan library",
+                                    icon = SaturnIcons.Scan,
+                                    onClick = onRescanLibrary,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                QuickSettingsCard(
+                                    label = "Wi-Fi transfer",
+                                    icon = SaturnIcons.Wifi,
+                                    onClick = onWifiTransfer,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                QuickSettingsCard(
+                                    label = "Backup",
+                                    icon = SaturnIcons.Backup,
+                                    onClick = {
+                                        selectedCategory = SettingsCategory.STORAGE_TRANSFER
+                                        highlightedTitle = "Playlist auto-backup"
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                                QuickSettingsCard(
+                                    label = "About",
+                                    icon = SaturnIcons.Info,
+                                    onClick = {
+                                        selectedCategory = SettingsCategory.ABOUT
+                                        highlightedTitle = null
+                                    },
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
                     items(SettingsCategory.entries, key = { it.name }) { cat ->
                         val isSel = isTablet && cat == activeCategory
                         val rowShape = RoundedCornerShape(20.dp)
@@ -614,13 +649,13 @@ private fun resetCategory(
         SettingsCategory.SOUND_OUTPUT -> {
             onUpdateSettings {
                 it.copy(
-                    bitPerfectEnabled = false, autoOutputPreset = true,
+                    bitPerfectEnabled = false, autoOutputPreset = false,
                     nativeSampleRateEnabled = true, dsdTargetRateHz = 88200,
-                    safeStartVolume = 0.2f, tuneGuardEnabled = true
+                    safeStartVolume = 1.0f, tuneGuardEnabled = true
                 )
             }
             onSetParam(ParamId.ENHANCEMENT_ENABLED, 1f)
-            onSetParam(ParamId.LIMITER_CEILING_DB, -0.1f)
+            onSetParam(ParamId.LIMITER_CEILING_DB, -1.0f)
         }
         SettingsCategory.LIBRARY -> onUpdateSettings {
             it.copy(minTrackLengthSec = 10, hideShortFiles = true, librarySortDefault = 0, groupByAlbumArtist = true, excludedFolders = "")
@@ -866,8 +901,8 @@ private fun SettingsCategoryPage(
                                     highlighted = hi("DSD")
                                 )
                                 SettingSwitch("Bit-perfect mode", "Bypass enhancements when possible", settings.bitPerfectEnabled, { v -> onUpdateSettings { it.copy(bitPerfectEnabled = v) } }, hi("Bit-perfect"))
-                                SettingSlider("Limiter ceiling", "Final lookahead safety ceiling", dsp.limiterCeilingDb, -6f..-0.1f, -0.1f, String.format(Locale.US, "%.1f dB", dsp.limiterCeilingDb), { v -> onSetParam(ParamId.LIMITER_CEILING_DB, v) }, hi("ceiling"), formatLabel = { String.format(Locale.US, "%.1f dB", it) })
-                                SettingSlider("Safe start volume", "Initial engine gain to protect ears", settings.safeStartVolume, 0.05f..0.8f, 0.2f, "${(settings.safeStartVolume * 100).toInt()}%", {}, hi("Safe"), formatLabel = { "${(it * 100).toInt()}%" }, onValueCommit = { v -> onUpdateSettings { it.copy(safeStartVolume = v) } })
+                                SettingSlider("Limiter ceiling", "Final lookahead safety ceiling", dsp.limiterCeilingDb, -6f..-0.1f, -1.0f, String.format(Locale.US, "%.1f dB", dsp.limiterCeilingDb), { v -> onSetParam(ParamId.LIMITER_CEILING_DB, v) }, hi("ceiling"), formatLabel = { String.format(Locale.US, "%.1f dB", it) })
+                                SettingSlider("Safe start volume", "Initial engine gain", settings.safeStartVolume, 0.05f..1.0f, 1.0f, "${(settings.safeStartVolume * 100).toInt()}%", {}, hi("Safe"), formatLabel = { "${(it * 100).toInt()}%" }, onValueCommit = { v -> onUpdateSettings { it.copy(safeStartVolume = v) } })
 
                                 SettingSectionHeader("Route presets")
                                 SettingSwitch("Auto-switch output preset", "Swap preset when headphones/BT connect", settings.autoOutputPreset, { v -> onUpdateSettings { it.copy(autoOutputPreset = v) } }, hi("Auto-switch"))
@@ -1165,6 +1200,37 @@ private fun StaggeredAboutCard(
                     onClick = onOpenTuneGuard
                 )
             }
+        }
+    }
+}
+
+@Composable
+private fun QuickSettingsCard(
+    label: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val palette = SaturnTheme.palette
+    val shape = RoundedCornerShape(16.dp)
+    GlassPanel(
+        modifier = modifier.saturnClickable(shape = shape, haptic = true, onClick = onClick),
+        cornerRadius = 16.dp,
+        contentPadding = 12.dp
+    ) {
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(icon, contentDescription = null, tint = palette.textPrimary, modifier = Modifier.size(18.dp))
+            Text(
+                text = label,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = palette.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }

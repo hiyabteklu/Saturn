@@ -200,6 +200,7 @@ object NativeEngine {
         return Levels(levelsBuf[0], levelsBuf[1], levelsBuf[2], levelsBuf[3], levelsBuf[4])
     }
     fun sampleRate(): Int = nativeGetSampleRate()
+    fun audioSessionId(): Int = nativeGetAudioSessionId()
     fun xruns(): Int = nativeGetXruns()
     fun outputInfo(): OutputInfo {
         nativeGetOutputInfo(outputBuf)
@@ -263,6 +264,7 @@ object NativeEngine {
     private external fun nativeGetAnalyzer(outBins: FloatArray): Int
     private external fun nativeGetLevels(out5: FloatArray)
     private external fun nativeGetSampleRate(): Int
+    private external fun nativeGetAudioSessionId(): Int
     private external fun nativeGetXruns(): Int
     private external fun nativeGetOutputInfo(out8: FloatArray)
     private external fun nativeGetTrackInfoJson(): String

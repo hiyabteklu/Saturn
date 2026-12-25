@@ -153,7 +153,8 @@ void ParametricEq::updateCoeffsFromAtomics(bool immediate) {
 
     float effPreamp = mPreampDb.load(std::memory_order_relaxed);
     if (mAutoPreamp.load(std::memory_order_relaxed)) {
-        effPreamp -= computeMaxPositiveBoostDb();
+        const float maxBoost = computeMaxPositiveBoostDb();
+        effPreamp -= std::min(0.4f * std::max(0.0f, maxBoost), 4.0f);
     }
     effPreamp = std::clamp(effPreamp, -36.0f, 12.0f);
     mEffectivePreampDb.store(effPreamp, std::memory_order_relaxed);

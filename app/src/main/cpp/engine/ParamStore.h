@@ -14,7 +14,7 @@ namespace saturn {
 #define SATURN_PARAM_LIST(X)                                        \
     X(EnhancementEnabled, "enhancement_enabled", 1.0f, 0.0f, 1.0f)  \
     X(BitPerfectMode,     "bit_perfect_mode",    0.0f, 0.0f, 1.0f)  \
-    X(OutputGain,         "output_gain",         0.2f, 0.0f, 1.0f)  \
+    X(OutputGain,         "output_gain",         1.0f, 0.0f, 1.0f)  \
     X(ReplayGainMode,     "replay_gain_mode",    0.0f, 0.0f, 2.0f)  \
     X(ReplayGainPreampDb, "rg_preamp_db",        0.0f, -12.0f, 12.0f)\
     X(ReplayGainFallbackDb,"rg_fallback_db",     0.0f, -12.0f, 12.0f)\
@@ -48,11 +48,11 @@ namespace saturn {
     X(ConvolverWet,       "convolver_wet",       0.25f, 0.0f, 1.0f) \
     X(ConvolverPreDelayMs,"convolver_predelay_ms",0.0f, 0.0f, 200.0f)\
     X(LimiterEnabled,     "limiter_enabled",     1.0f, 0.0f, 1.0f)  \
-    X(LimiterCeilingDb,   "limiter_ceiling_db",  -0.1f, -6.0f, 0.0f)\
+    X(LimiterCeilingDb,   "limiter_ceiling_db",  -1.0f, -6.0f, 0.0f)\
     X(LimiterReleaseMs,   "limiter_release_ms",  120.0f, 50.0f, 300.0f)\
     X(OutputClass,        "output_class",        1.0f, 0.0f, 6.0f)  \
     X(AbBypassSignature,  "ab_bypass_signature", 0.0f, 0.0f, 1.0f)  \
-    X(AbLoudnessMatch,    "ab_loudness_match",   1.0f, 0.0f, 1.0f)  \
+    X(AbLoudnessMatch,    "ab_loudness_match",   0.0f, 0.0f, 1.0f)  \
     X(PowerEnabled,       "power_enabled",       0.0f, 0.0f, 1.0f)  \
     X(PowerMode,          "power_mode",          1.0f, 0.0f, 8.0f)  \
     X(PowerAmount,        "power_amount",        65.0f, 0.0f, 100.0f)\

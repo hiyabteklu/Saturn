@@ -10,22 +10,44 @@ int main() {
     saturn::DspChain chain;
     chain.prepare(48000.0, 512);
 
-    // Safety invariant: default gain starts low (0.2).
-    assert(std::fabs(params.get(saturn::ParamId::OutputGain) - 0.2f) < 1e-6f);
+    // S1.3: default gain is 1.0 (owner's choice) and limiter ceiling is -1.0 dBFS.
+    assert(std::fabs(params.get(saturn::ParamId::OutputGain) - 1.0f) < 1e-6f);
+    assert(std::fabs(params.get(saturn::ParamId::LimiterCeilingDb) - (-1.0f)) < 1e-6f);
+    assert(std::fabs(params.get(saturn::ParamId::LimiterReleaseMs) - 120.0f) < 1e-4f);
 
-    // 1. First master ON seeds Signature defaults (Power/Spatial/Crystal on, room off, AGC on, A/B match on, limiter on).
+    // 1. First master ON seeds clean Saturn V defaults on earphones:
+    //    AGC, Dynamics, Power, Crystal, Clarity, SubBass, A/B loudness match all OFF;
+    //    subtle Spatial Suite (Z-Surround 16, others 0) + Room Reverb (level 10, depth 40) ON;
+    //    limiter -1.0 dBFS ON, EQ ON.
     chain.toggleMasterEffects(params, true, saturn::OutputClass::WiredOverEar);
     assert(params.getBool(saturn::ParamId::EnhancementEnabled));
-    assert(params.getBool(saturn::ParamId::PowerEnabled));
-    assert(params.getBool(saturn::ParamId::SpatialSuiteEnabled));
-    assert(params.getBool(saturn::ParamId::CrystalEnabled));
-    assert(!params.getBool(saturn::ParamId::ReverbEnabled));
+    assert(!params.getBool(saturn::ParamId::PowerEnabled));
+    assert(!params.getBool(saturn::ParamId::CrystalEnabled));
+    assert(!params.getBool(saturn::ParamId::ClarityEnabled));
+    assert(!params.getBool(saturn::ParamId::SubBassEnabled));
+    assert(!params.getBool(saturn::ParamId::DynamicsEnabled));
+    assert(!params.getBool(saturn::ParamId::AgcEnabled));
+    assert(!params.getBool(saturn::ParamId::AbLoudnessMatch));
     assert(!params.getBool(saturn::ParamId::ConvolverEnabled));
-    assert(params.getBool(saturn::ParamId::AgcEnabled));
-    assert(params.getBool(saturn::ParamId::AbLoudnessMatch));
+    assert(params.getBool(saturn::ParamId::SpatialSuiteEnabled));
+    assert(std::fabs(params.get(saturn::ParamId::ZSurround) - 16.0f) < 1e-4f);
+    assert(std::fabs(params.get(saturn::ParamId::ZBass) - 0.0f) < 1e-4f);
+    assert(std::fabs(params.get(saturn::ParamId::ZTreble) - 0.0f) < 1e-4f);
+    assert(std::fabs(params.get(saturn::ParamId::ZBoost) - 0.0f) < 1e-4f);
+    assert(params.getBool(saturn::ParamId::ReverbEnabled));
+    assert(std::fabs(params.get(saturn::ParamId::ReverbLevel) - 10.0f) < 1e-4f);
+    assert(std::fabs(params.get(saturn::ParamId::ReverbDepth) - 40.0f) < 1e-4f);
     assert(params.getBool(saturn::ParamId::LimiterEnabled));
+    assert(std::fabs(params.get(saturn::ParamId::LimiterCeilingDb) - (-1.0f)) < 1e-4f);
     assert(params.getBool(saturn::ParamId::EqEnabled));
-    assert(std::fabs(params.get(saturn::ParamId::OutputGain) - 0.2f) < 1e-6f);
+    assert(std::fabs(params.get(saturn::ParamId::OutputGain) - 1.0f) < 1e-6f);
+
+    // 1b. Phone speaker Saturn V keeps both Spatial Suite and Reverb OFF.
+    saturn::ParamStore spkParams;
+    saturn::DspChain::applySaturnVToParams(spkParams, saturn::OutputClass::PhoneSpeaker);
+    assert(!spkParams.getBool(saturn::ParamId::SpatialSuiteEnabled));
+    assert(!spkParams.getBool(saturn::ParamId::ReverbEnabled));
+    assert(std::fabs(spkParams.get(saturn::ParamId::ZSurround) - 0.0f) < 1e-4f);
 
     // 2. User customizes values.
     params.set(saturn::ParamId::PowerAmount, 33.0f);

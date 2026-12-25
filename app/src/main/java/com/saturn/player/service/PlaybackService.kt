@@ -10,6 +10,7 @@ import android.media.AudioDeviceCallback
 import android.media.AudioDeviceInfo
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.audiofx.AudioEffect
 import android.net.Uri
 import android.os.Binder
 import android.os.Build
@@ -114,6 +115,8 @@ class PlaybackService : MediaSessionService() {
     // True once saved sound state has been pushed into the engine; saving is blocked before that
     // so a half-initialised engine can never overwrite the user's saved tuning.
     private var stateRestored = false
+    private var userEditedEq = false
+    private var lastAudioSessionId = 0
     private val saveEngineStateRunnable = Runnable { persistEngineStateNow() }
 
     private val _currentTrack = MutableStateFlow<Track?>(null)
@@ -231,6 +234,7 @@ class PlaybackService : MediaSessionService() {
                 val wasPlaying = _isPlaying.value
                 if (playingNow != wasPlaying) {
                     _isPlaying.value = playingNow
+                    syncAudioEffectSession()
                     saturnPlayer.notifyStateChanged()
                     pushWidgetUpdate(force = true)
                 }
@@ -404,9 +408,10 @@ class PlaybackService : MediaSessionService() {
         if (engineReady) {
             // Final sound-state save outlives serviceScope, which is cancelled below.
             if (stateRestored) {
-                val snap = engineState.snapshot(userGain)
+                val snap = engineState.snapshot(userGain, userEditedEq)
                 CoroutineScope(Dispatchers.IO).launch { runCatching { engineState.save(snap) } }
             }
+            closeAudioEffectSession()
             val posMs = (NativeEngine.transportState().positionSec * 1000.0).toLong()
             persistResumeState(posMs)
             NativeEngine.stop()
@@ -421,35 +426,39 @@ class PlaybackService : MediaSessionService() {
 
     /**
      * Restores the saved sound (all DSP params, master gain, EQ slots) into the engine.
-     * First run (nothing saved) gets the heavy club profile and a Bass Booster EQ in slot 1,
-     * unless the user already had custom EQ slots.
+     * On first run or v1->v2 migration (`engine_state_v2` missing), applies Saturn V once and
+     * replaces EQ slot 1 while keeping user presets and slots 2–4 intact.
      */
     private fun restoreEngineState() {
         serviceScope.launch {
             val saved = runCatching { withContext(Dispatchers.IO) { engineState.load() } }.getOrNull()
-            val firstRun = saved == null
-            val state = saved ?: EngineStateStore.heavyDefaults()
+            val migratingOrFirstRun = saved == null
+            val isPhoneSpeaker = _activeOutputClass.value == OutputClass.PHONE_SPEAKER
+            val state = saved ?: EngineStateStore.saturnVDefaults(isPhoneSpeaker)
 
             if (!engineReady) return@launch
             engineState.apply(state)
             userGain = state.gain.coerceIn(0f, 1f)
+            userEditedEq = state.userEditedEq
             _outputGain.value = userGain
             applyEffectiveGain()
 
             var slots = presetStore.eqSlotsFlow.first()
             var active = presetStore.activeEqSlotFlow.first().coerceIn(0, 3)
-            if (firstRun && slots == PresetStore.defaultEqSlots()) {
-                slots = slots.toMutableList().also { it[0] = EngineStateStore.heavyEqSlot0() }
+            if (migratingOrFirstRun) {
+                // Replace only slot 1 (index 0) with Saturn V; preserve slots 2–4.
+                slots = slots.toMutableList().also { it[0] = EngineStateStore.saturnVEqSlot0(isPhoneSpeaker) }
                 active = 0
+                presetStore.setActivePresetId("builtin_saturn_v")
             }
             eqSlotsList = slots.toMutableList()
             _eqSlots.value = slots
             _activeEqSlot.value = active
             pushEqSlotToEngine(eqSlotsList[active])
-            if (firstRun) persistEqSlots()
+            if (migratingOrFirstRun) persistEqSlots()
 
             stateRestored = true
-            if (firstRun) scheduleEngineStateSave()
+            if (migratingOrFirstRun) scheduleEngineStateSave()
         }
     }
 
@@ -460,7 +469,7 @@ class PlaybackService : MediaSessionService() {
 
     private fun persistEngineStateNow() {
         if (!engineReady || !stateRestored) return
-        val snap = engineState.snapshot(userGain)
+        val snap = engineState.snapshot(userGain, userEditedEq)
         serviceScope.launch(Dispatchers.IO) { runCatching { engineState.save(snap) } }
     }
 
@@ -605,6 +614,7 @@ class PlaybackService : MediaSessionService() {
             NativeEngine.setSource(NativeEngine.SOURCE_PLAYER)
             NativeEngine.play()
             _isPlaying.value = true
+            syncAudioEffectSession()
             playingSinceMs = System.currentTimeMillis()
             saturnPlayer.notifyStateChanged()
             pushWidgetUpdate(force = true)
@@ -615,6 +625,7 @@ class PlaybackService : MediaSessionService() {
         if (!engineReady) return
         NativeEngine.pause()
         _isPlaying.value = false
+        syncAudioEffectSession()
         val posMs = (NativeEngine.transportState().positionSec * 1000.0).toLong()
         persistResumeState(posMs)
         scheduleEngineStateSave()
@@ -724,20 +735,26 @@ class PlaybackService : MediaSessionService() {
 
     fun setGraphicBand(index10: Int, gainDb: Float) {
         if (index10 !in 0 until 10) return
+        userEditedEq = true
         activeEqBands[index10] = gainDb.coerceIn(-24f, 24f)
         _graphicEqBands.value = activeEqBands.toList()
         if (engineReady) NativeEngine.setGraphicBand(index10, activeEqBands[index10])
+        scheduleEngineStateSave()
     }
 
     fun setEqBand(index: Int, type: Int, freqHz: Float, gainDb: Float, q: Float, enabled: Boolean = true) {
+        userEditedEq = true
         if (engineReady) NativeEngine.setEqBand(index, type, freqHz, gainDb, q, enabled)
+        scheduleEngineStateSave()
     }
 
     fun resetEqFlat() {
+        userEditedEq = true
         activeEqBands = FloatArray(10) { 0f }
         _graphicEqBands.value = activeEqBands.toList()
         if (engineReady) NativeEngine.resetEqFlat()
         updateCurrentEqSlot { it.copy(presetIndex = 0, gainsDb = List(it.bandCount) { 0f }) }
+        scheduleEngineStateSave()
     }
 
     fun applySignaturePreset(outputClass: OutputClass = _activeOutputClass.value) {
@@ -769,6 +786,7 @@ class PlaybackService : MediaSessionService() {
     }
 
     fun setEqSlotLayout(bandCount: Int) {
+        userEditedEq = true
         val count = if (bandCount in PresetStore.EQ_LAYOUT_COUNTS) bandCount else 10
         updateCurrentEqSlot { cur ->
             val srcFreqs = PresetStore.freqsForCount(cur.bandCount)
@@ -776,9 +794,11 @@ class PlaybackService : MediaSessionService() {
             val resampled = PresetStore.resampleEqCurve(srcFreqs, cur.gainsDb, dstFreqs)
             cur.copy(bandCount = count, gainsDb = resampled)
         }
+        scheduleEngineStateSave()
     }
 
     fun setEqSlotX2(enabled: Boolean) {
+        userEditedEq = true
         if (engineReady) {
             NativeEngine.setParam(ParamId.EQ_MAX_GAIN_DB, if (enabled) 20f else 15f)
         }
@@ -786,9 +806,11 @@ class PlaybackService : MediaSessionService() {
             val maxAbs = if (enabled) 20f else 10f
             cur.copy(x2Range = enabled, gainsDb = cur.gainsDb.map { it.coerceIn(-maxAbs, maxAbs) })
         }
+        scheduleEngineStateSave()
     }
 
     fun applyAuthoredEqPreset(presetIndex: Int) {
+        userEditedEq = true
         val idx = presetIndex.coerceIn(0, PresetStore.EQ_PRESETS_10.lastIndex)
         val gains10 = PresetStore.EQ_PRESETS_10[idx].second
         updateCurrentEqSlot { cur ->
@@ -797,9 +819,11 @@ class PlaybackService : MediaSessionService() {
             val maxAbs = if (cur.x2Range) 20f else 10f
             cur.copy(presetIndex = idx, gainsDb = resampled.map { it.coerceIn(-maxAbs, maxAbs) })
         }
+        scheduleEngineStateSave()
     }
 
     fun setEqSlotBand(bandIndex: Int, gainDb: Float) {
+        userEditedEq = true
         updateCurrentEqSlot { cur ->
             if (bandIndex !in 0 until cur.bandCount) return@updateCurrentEqSlot cur
             val maxAbs = if (cur.x2Range) 20f else 10f
@@ -808,6 +832,7 @@ class PlaybackService : MediaSessionService() {
             updated[bandIndex] = gainDb.coerceIn(-maxAbs, maxAbs)
             cur.copy(presetIndex = -1, gainsDb = updated)
         }
+        scheduleEngineStateSave()
     }
 
     private fun updateCurrentEqSlot(transform: (EqSlotState) -> EqSlotState) {
@@ -822,13 +847,23 @@ class PlaybackService : MediaSessionService() {
     private fun pushEqSlotToEngine(slot: EqSlotState) {
         if (!engineReady) return
         NativeEngine.setParam(ParamId.EQ_MAX_GAIN_DB, if (slot.x2Range) 20f else 15f)
+        NativeEngine.resetEqFlat()
+        if (slot.bandCount == 10) {
+            // Exact 1:1 push onto engine ISO centers [31, 62, 125, 250, 500, 1k, 2k, 4k, 8k, 16k] Hz.
+            for (i in 0 until 10) {
+                val g = slot.gainsDb.getOrElse(i) { 0f }
+                NativeEngine.setGraphicBand(i, g)
+                activeEqBands[i] = g
+            }
+            _graphicEqBands.value = activeEqBands.toList()
+            return
+        }
         val dstFreqs = PresetStore.freqsForCount(slot.bandCount)
         val gains20 = if (slot.bandCount == 20) {
             slot.gainsDb
         } else {
             PresetStore.resampleEqCurve(dstFreqs, slot.gainsDb, PresetStore.EQ_20_FREQS)
         }
-        NativeEngine.resetEqFlat()
         for (i in 0 until 20) {
             val type = when (i) {
                 0 -> NativeEngine.BIQUAD_LOW_SHELF
@@ -838,7 +873,7 @@ class PlaybackService : MediaSessionService() {
             val q = if (type == NativeEngine.BIQUAD_PEAKING) 1.8f else 0.707f
             NativeEngine.setEqBand(i, type, PresetStore.EQ_20_FREQS[i], gains20.getOrElse(i) { 0f }, q, true)
         }
-        // Keep legacy 10-band mirror updated for presets/widgets
+        // Keep 10-band mirror updated for presets/widgets
         val g10 = PresetStore.resampleEqCurve(dstFreqs, slot.gainsDb, PresetStore.EQ_10_FREQS)
         for (i in 0 until 10) activeEqBands[i] = g10.getOrElse(i) { 0f }
         _graphicEqBands.value = activeEqBands.toList()
@@ -852,6 +887,15 @@ class PlaybackService : MediaSessionService() {
 
     fun applyPreset(preset: SoundPreset) {
         if (!engineReady) return
+        if (preset.id == "builtin_saturn_v") {
+            applySaturnVForCurrentRoute()
+            userEditedEq = false
+            applyEffectiveGain()
+            scheduleEngineStateSave()
+            serviceScope.launch { presetStore.setActivePresetId(preset.id) }
+            return
+        }
+        userEditedEq = true
         if (!preset.rawEngineJson.isNullOrBlank()) {
             NativeEngine.importPresetJson(preset.rawEngineJson)
         } else {
@@ -865,17 +909,31 @@ class PlaybackService : MediaSessionService() {
                 }
             }
         }
-        preset.graphicEq10.forEachIndexed { idx, db ->
-            if (idx < 10) {
-                activeEqBands[idx] = db
-                NativeEngine.setGraphicBand(idx, db)
+        val bands10 = (0 until 10).map { preset.graphicEq10.getOrElse(it) { 0f } }
+        updateCurrentEqSlot { cur ->
+            val maxAbs = if (cur.x2Range) 20f else 10f
+            if (cur.bandCount == 10) {
+                cur.copy(presetIndex = -1, gainsDb = bands10.map { it.coerceIn(-maxAbs, maxAbs) })
+            } else {
+                val resampled = PresetStore.resampleEqCurve(PresetStore.EQ_10_FREQS, bands10, PresetStore.freqsForCount(cur.bandCount))
+                cur.copy(presetIndex = -1, gainsDb = resampled.map { it.coerceIn(-maxAbs, maxAbs) })
             }
         }
-        _graphicEqBands.value = activeEqBands.toList()
         // Never let a preset override safe user gain or active ducking
         applyEffectiveGain()
         scheduleEngineStateSave()
         serviceScope.launch { presetStore.setActivePresetId(preset.id) }
+    }
+
+    private fun applySaturnVForCurrentRoute() {
+        val isPhoneSpeaker = _activeOutputClass.value == OutputClass.PHONE_SPEAKER
+        engineState.apply(EngineStateStore.saturnVDefaults(isPhoneSpeaker))
+        val satSlot = EngineStateStore.saturnVEqSlot0(isPhoneSpeaker)
+        eqSlotsList[0] = satSlot
+        _activeEqSlot.value = 0
+        _eqSlots.value = eqSlotsList.toList()
+        pushEqSlotToEngine(satSlot)
+        persistEqSlots()
     }
 
     fun saveCurrentAsPreset(name: String) {
@@ -1124,15 +1182,48 @@ class PlaybackService : MediaSessionService() {
                 else -> OutputClass.PHONE_SPEAKER
             }
         }
-        val changed = detected != _activeOutput.value
+        val changed = detected != _activeOutput.value || detectedClass != _activeOutputClass.value
         _activeOutput.value = detected
         _activeOutputClass.value = detectedClass
         if (engineReady) NativeEngine.setParam(ParamId.OUTPUT_CLASS, detectedClass.id.toFloat())
-        if (applyAutoPreset && changed && currentSettings.autoOutputPreset) {
-            val presetId = activePresetMap[detected] ?: return
-            val all = PresetStore.BUILT_IN_PRESETS + userPresets
-            all.firstOrNull { it.id == presetId }?.let { applyPreset(it) }
+        if (applyAutoPreset && changed) {
+            if (currentSettings.autoOutputPreset) {
+                val presetId = activePresetMap[detected] ?: return
+                val all = PresetStore.BUILT_IN_PRESETS + userPresets
+                all.firstOrNull { it.id == presetId }?.let { applyPreset(it) }
+            } else if (stateRestored && !userEditedEq) {
+                // S2: follow route between Saturn V Earphones and Phone Speaker until user edits EQ.
+                applySaturnVForCurrentRoute()
+            }
         }
+    }
+
+    private fun syncAudioEffectSession() {
+        if (!engineReady) return
+        val sessionId = NativeEngine.audioSessionId()
+        if (sessionId > 0 && sessionId != lastAudioSessionId) {
+            closeAudioEffectSession()
+            val intent = Intent(AudioEffect.ACTION_OPEN_AUDIO_EFFECT_CONTROL_SESSION).apply {
+                putExtra(AudioEffect.EXTRA_AUDIO_SESSION, sessionId)
+                putExtra(AudioEffect.EXTRA_PACKAGE_NAME, packageName)
+                putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
+            }
+            sendBroadcast(intent)
+            lastAudioSessionId = sessionId
+        } else if (sessionId <= 0 && lastAudioSessionId > 0) {
+            closeAudioEffectSession()
+        }
+    }
+
+    private fun closeAudioEffectSession() {
+        if (lastAudioSessionId <= 0) return
+        val intent = Intent(AudioEffect.ACTION_CLOSE_AUDIO_EFFECT_CONTROL_SESSION).apply {
+            putExtra(AudioEffect.EXTRA_AUDIO_SESSION, lastAudioSessionId)
+            putExtra(AudioEffect.EXTRA_PACKAGE_NAME, packageName)
+            putExtra(AudioEffect.EXTRA_CONTENT_TYPE, AudioEffect.CONTENT_TYPE_MUSIC)
+        }
+        sendBroadcast(intent)
+        lastAudioSessionId = 0
     }
 
     private fun applyEffectiveGain() {

@@ -32,10 +32,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -44,7 +41,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -68,36 +64,30 @@ import com.saturn.player.data.Track
 import com.saturn.player.ui.GuardAmber
 import com.saturn.player.ui.PlayerViewModel
 import com.saturn.player.ui.components.ChromeInsets
-import com.saturn.player.ui.components.DrawerAction
 import com.saturn.player.ui.components.GlassInfoDialog
 import com.saturn.player.ui.components.GlassNavBar
 import com.saturn.player.ui.components.GlassNavRail
 import com.saturn.player.ui.components.LocalChromeInsets
 import com.saturn.player.ui.components.MiniPlayer
 import com.saturn.player.ui.components.MiniPlayerSoundPopover
-import com.saturn.player.ui.components.MoreSheetDialog
-import com.saturn.player.ui.components.QuitConfirmDialog
 import com.saturn.player.ui.components.SaturnBackground
-import com.saturn.player.ui.components.SaturnDrawerContent
 import com.saturn.player.ui.components.SaturnTab
 import com.saturn.player.ui.components.saturnClickable
 import com.saturn.player.ui.screens.CarModeScreen
 import com.saturn.player.ui.screens.DeveloperScreen
 import com.saturn.player.ui.screens.GroupDetailScreen
-import com.saturn.player.ui.screens.HomeScreen
 import com.saturn.player.ui.screens.LibraryScreen
 import com.saturn.player.ui.screens.NowPlayingScreen
 import com.saturn.player.ui.screens.OnboardingScreen
 import com.saturn.player.ui.screens.SettingsCategory
 import com.saturn.player.ui.screens.SettingsScreen
+import com.saturn.player.ui.screens.SoundAdvancedScreen
 import com.saturn.player.ui.screens.SoundScreen
 import com.saturn.player.ui.screens.SplashScreen
 import com.saturn.player.ui.theme.Motion
 import com.saturn.player.ui.theme.SaturnTheme
-import com.saturn.player.ui.theme.SaturnTokens
 import com.saturn.player.ui.theme.SaturnType
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val viewModel: PlayerViewModel by viewModels()
@@ -154,18 +144,12 @@ private fun SaturnApp(viewModel: PlayerViewModel, activity: ComponentActivity) {
     val guardHint by viewModel.guardHint.collectAsStateWithLifecycle()
 
     val signatureActive = dsp.powerEnabled || dsp.spatialSuiteEnabled || dsp.crystalEnabled
-    val totalDurationMs = remember(allTracks) { allTracks.sumOf { it.durationMs.coerceAtLeast(0L) } }
-    val favouriteCount = remember(allTracks) { allTracks.count { it.isFavourite } }
 
     var showSplash by remember { mutableStateOf(true) }
-    var showMoreSheet by remember { mutableStateOf(false) }
     var showSoundPopover by remember { mutableStateOf(false) }
-    var showQuitConfirm by remember { mutableStateOf(false) }
     var infoDialog by remember { mutableStateOf<Pair<String, String>?>(null) }
-    var libraryTabRequest by remember { mutableIntStateOf(0) }
     var settingsInitialCategory by remember { mutableStateOf<SettingsCategory?>(null) }
     var settingsHighlightTitle by remember { mutableStateOf<String?>(null) }
-    var selectedDrawerAction by remember { mutableStateOf<DrawerAction?>(DrawerAction.SONGS) }
 
     // Auto-dismiss soft-amber toast after 3 s
     LaunchedEffect(lastError) {
@@ -246,87 +230,32 @@ private fun SaturnApp(viewModel: PlayerViewModel, activity: ComponentActivity) {
         reduceMotion = settings.reduceMotion
     ) {
         val navController = rememberNavController()
-        val drawerState = rememberDrawerState(DrawerValue.Closed)
-        val scope = rememberCoroutineScope()
         val backEntry by navController.currentBackStackEntryAsState()
-        val currentRoute = backEntry?.destination?.route ?: SaturnTab.HOME.route
+        val currentRoute = backEntry?.destination?.route ?: SaturnTab.LIBRARY.route
 
         val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
         val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
 
         fun navigateTab(tab: SaturnTab) {
             navController.navigate(tab.route) {
-                popUpTo(SaturnTab.HOME.route) { saveState = true }
+                popUpTo(SaturnTab.LIBRARY.route) { saveState = true }
                 launchSingleTop = true
                 restoreState = true
             }
         }
 
-        fun handleDrawerAction(action: DrawerAction) {
-            selectedDrawerAction = action
-            scope.launch { drawerState.close() }
-            when (action) {
-                DrawerAction.SONGS, DrawerAction.GENRES, DrawerAction.FAVOURITES,
-                DrawerAction.RECENTLY_ADDED, DrawerAction.RECENTLY_PLAYED, DrawerAction.MOST_PLAYED -> {
-                    libraryTabRequest = 0
-                    navigateTab(SaturnTab.LIBRARY)
-                }
-                DrawerAction.ALBUMS -> {
-                    libraryTabRequest = 1
-                    navigateTab(SaturnTab.LIBRARY)
-                }
-                DrawerAction.ARTISTS -> {
-                    libraryTabRequest = 2
-                    navigateTab(SaturnTab.LIBRARY)
-                }
-                DrawerAction.FOLDERS -> {
-                    libraryTabRequest = 3
-                    navigateTab(SaturnTab.LIBRARY)
-                }
-                DrawerAction.PLAYLISTS -> {
-                    libraryTabRequest = 4
-                    navigateTab(SaturnTab.LIBRARY)
-                }
-                DrawerAction.EQUALIZER, DrawerAction.SIGNATURE, DrawerAction.EFFECTS -> {
-                    navigateTab(SaturnTab.SOUND)
-                }
-                DrawerAction.OUTPUT_PROFILES -> {
-                    settingsInitialCategory = SettingsCategory.SOUND_OUTPUT
-                    navController.navigate("settings") { launchSingleTop = true }
-                }
-                DrawerAction.SLEEP_TIMER -> {
-                    navigateTab(SaturnTab.NOW_PLAYING)
-                }
-                DrawerAction.WIFI_TRANSFER -> {
-                    infoDialog = "Wi-Fi Transfer" to
-                        "Embedded HTTP upload server will listen on port ${settings.wifiTransferPort} (auto-stop ${settings.wifiAutoStopMin} min). Configure port and PIN in Settings > Storage & Transfer."
-                }
-                DrawerAction.SCAN_LIBRARY -> {
-                    viewModel.rescanLibrary()
-                }
-                DrawerAction.BACKUP_RESTORE -> {
-                    settingsInitialCategory = SettingsCategory.STORAGE_TRANSFER
-                    navController.navigate("settings") { launchSingleTop = true }
-                }
-                DrawerAction.SETTINGS -> {
-                    settingsInitialCategory = null
-                    navController.navigate("settings") { launchSingleTop = true }
-                }
-                DrawerAction.ABOUT -> {
-                    settingsInitialCategory = SettingsCategory.ABOUT
-                    navController.navigate("settings") { launchSingleTop = true }
-                }
-                DrawerAction.QUIT -> {
-                    showQuitConfirm = true
-                }
+        fun openNowPlaying() {
+            navController.navigate("now_playing") {
+                launchSingleTop = true
             }
         }
 
         BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
             val isTablet = maxWidth >= 840.dp
+            val isNowPlayingRoute = currentRoute == "now_playing"
             val showChrome = settings.onboardingDone && currentRoute != "car_mode" && currentRoute != "onboarding"
-            val showMiniPlayer = showChrome && currentTrack != null && currentRoute != SaturnTab.NOW_PLAYING.route && currentRoute != "developer"
-            val navH = if (showChrome && !isTablet) 74.dp else 0.dp
+            val showMiniPlayer = showChrome && currentTrack != null && !isNowPlayingRoute && currentRoute != "developer"
+            val navH = if (showChrome && !isTablet && !isNowPlayingRoute) 74.dp else 0.dp
             val miniH = if (showMiniPlayer) 66.dp else 0.dp
             val bottomChromePad = navBottom + navH + miniH + (if (showChrome) 12.dp else 0.dp)
             val chromeInsets = ChromeInsets(
@@ -336,7 +265,6 @@ private fun SaturnApp(viewModel: PlayerViewModel, activity: ComponentActivity) {
                 bottomTotal = bottomChromePad
             )
             val screenPadding = PaddingValues(top = statusTop, bottom = bottomChromePad)
-            val isNowPlayingRoute = currentRoute == SaturnTab.NOW_PLAYING.route
 
             CompositionLocalProvider(LocalChromeInsets provides chromeInsets) {
                 SaturnBackground(
@@ -349,79 +277,39 @@ private fun SaturnApp(viewModel: PlayerViewModel, activity: ComponentActivity) {
                             onContinueWithout = { viewModel.updateSettings { it.copy(onboardingDone = true) } }
                         )
                     } else {
-                        ModalNavigationDrawer(
-                            drawerState = drawerState,
-                            scrimColor = SaturnTokens.Abyss.copy(alpha = 0.56f),
-                            gesturesEnabled = showChrome && currentRoute != "developer",
-                            drawerContent = {
-                                SaturnDrawerContent(
-                                    selectedAction = selectedDrawerAction,
-                                    trackCount = allTracks.size,
-                                    totalDurationMs = totalDurationMs,
-                                    playlistCount = playlists.size,
-                                    favouriteCount = favouriteCount,
-                                    wifiAddress = null,
-                                    bassPulse = viewModel::readBassPulse,
-                                    contentPadding = PaddingValues(top = statusTop, bottom = navBottom),
-                                    onSelect = ::handleDrawerAction
+                        Row(modifier = Modifier.fillMaxSize()) {
+                            if (isTablet && showChrome && !isNowPlayingRoute) {
+                                GlassNavRail(
+                                    currentRoute = currentRoute,
+                                    signatureActive = signatureActive,
+                                    scanning = scanning,
+                                    onNavigate = ::navigateTab,
+                                    contentPadding = PaddingValues(top = statusTop, bottom = navBottom)
                                 )
                             }
-                        ) {
-                            Row(modifier = Modifier.fillMaxSize()) {
-                                if (isTablet && showChrome) {
-                                    GlassNavRail(
-                                        currentRoute = currentRoute,
-                                        signatureActive = signatureActive,
-                                        scanning = scanning,
-                                        onNavigate = ::navigateTab,
-                                        onOpenMore = { showMoreSheet = true },
-                                        onOpenDrawer = { scope.launch { drawerState.open() } },
-                                        contentPadding = PaddingValues(top = statusTop, bottom = navBottom)
-                                    )
-                                }
 
-                                Box(modifier = Modifier.weight(1f).fillMaxSize()) {
-                                    val reduceM = SaturnTheme.reduceMotion
-                                    NavHost(
-                                        navController = navController,
-                                        startDestination = SaturnTab.HOME.route,
-                                        enterTransition = {
-                                            if (reduceM) fadeIn(tween(0))
-                                            else fadeIn(Motion.FadeInSpec) + slideInHorizontally(Motion.SlideInSpec) { (it * 0.12f).toInt() }
-                                        },
-                                        exitTransition = {
-                                            if (reduceM) fadeOut(tween(0))
-                                            else fadeOut(Motion.FadeOutSpec) + slideOutHorizontally(Motion.SlideOutSpec) { -(it * 0.04f).toInt() }
-                                        },
-                                        popEnterTransition = {
-                                            if (reduceM) fadeIn(tween(0))
-                                            else fadeIn(Motion.FadeInSpec) + slideInHorizontally(Motion.SlideInSpec) { -(it * 0.08f).toInt() }
-                                        },
-                                        popExitTransition = {
-                                            if (reduceM) fadeOut(tween(0))
-                                            else fadeOut(Motion.FadeOutSpec) + slideOutHorizontally(Motion.SlideOutSpec) { (it * 0.12f).toInt() }
-                                        }
-                                    ) {
-                                        composable(SaturnTab.HOME.route) {
-                                        HomeScreen(
-                                            currentTrack = currentTrack,
-                                            isPlaying = isPlaying,
-                                            recentlyAdded = recentlyAdded,
-                                            mostPlayed = mostPlayed,
-                                            playlists = playlists,
-                                            totalTracks = allTracks.size,
-                                            scanning = scanning,
-                                            onPlayTrack = { t, list -> viewModel.playTracks(list, list.indexOfFirst { it.id == t.id }.coerceAtLeast(0)) },
-                                            onTogglePlayPause = { viewModel.togglePlayPause() },
-                                            onOpenNowPlaying = { navigateTab(SaturnTab.NOW_PLAYING) },
-                                            onOpenPlaylist = { pl -> navController.navigate("playlist/${pl.id}") },
-                                            onOpenLibrary = { navigateTab(SaturnTab.LIBRARY) },
-                                            onRescan = { viewModel.rescanLibrary() },
-                                            onOpenDrawer = { scope.launch { drawerState.open() } },
-                                            contentPadding = screenPadding
-                                        )
+                            Box(modifier = Modifier.weight(1f).fillMaxSize()) {
+                                val reduceM = SaturnTheme.reduceMotion
+                                NavHost(
+                                    navController = navController,
+                                    startDestination = SaturnTab.LIBRARY.route,
+                                    enterTransition = {
+                                        if (reduceM) fadeIn(tween(0))
+                                        else fadeIn(Motion.FadeInSpec) + slideInHorizontally(Motion.SlideInSpec) { (it * 0.12f).toInt() }
+                                    },
+                                    exitTransition = {
+                                        if (reduceM) fadeOut(tween(0))
+                                        else fadeOut(Motion.FadeOutSpec) + slideOutHorizontally(Motion.SlideOutSpec) { -(it * 0.04f).toInt() }
+                                    },
+                                    popEnterTransition = {
+                                        if (reduceM) fadeIn(tween(0))
+                                        else fadeIn(Motion.FadeInSpec) + slideInHorizontally(Motion.SlideInSpec) { -(it * 0.08f).toInt() }
+                                    },
+                                    popExitTransition = {
+                                        if (reduceM) fadeOut(tween(0))
+                                        else fadeOut(Motion.FadeOutSpec) + slideOutHorizontally(Motion.SlideOutSpec) { (it * 0.12f).toInt() }
                                     }
-
+                                ) {
                                     composable(SaturnTab.LIBRARY.route) {
                                         LibraryScreen(
                                             tracks = allTracks,
@@ -437,8 +325,13 @@ private fun SaturnApp(viewModel: PlayerViewModel, activity: ComponentActivity) {
                                             onCreatePlaylist = { viewModel.createPlaylist(it) },
                                             onRequestImportM3u = { m3uImportPicker.launch(arrayOf("*/*")) },
                                             onRescan = { viewModel.rescanLibrary() },
-                                            initialTab = libraryTabRequest,
-                                            onOpenDrawer = { scope.launch { drawerState.open() } },
+                                            recentlyAddedCount = recentlyAdded.size,
+                                            onOpenFavourites = {
+                                                navController.navigate("group/favourites/fav/Favourites")
+                                            },
+                                            onOpenRecentlyAdded = {
+                                                navController.navigate("group/recent/rec/${Uri.encode("Recently added")}")
+                                            },
                                             contentPadding = screenPadding
                                         )
                                     }
@@ -454,10 +347,12 @@ private fun SaturnApp(viewModel: PlayerViewModel, activity: ComponentActivity) {
                                         val type = entry.arguments?.getString("type").orEmpty()
                                         val key = Uri.decode(entry.arguments?.getString("key").orEmpty())
                                         val title = Uri.decode(entry.arguments?.getString("title").orEmpty())
-                                        val items = remember(allTracks, type, key) {
+                                        val items = remember(allTracks, recentlyAdded, type, key) {
                                             when (type) {
                                                 "album" -> allTracks.filter { it.displayAlbum == key }.sortedBy { it.trackNumber }
                                                 "artist" -> allTracks.filter { it.displayArtist == key }
+                                                "favourites" -> allTracks.filter { it.isFavourite }
+                                                "recent" -> recentlyAdded
                                                 else -> allTracks.filter { it.folderPath.ifBlank { "Device" } == key }
                                             }
                                         }
@@ -513,7 +408,7 @@ private fun SaturnApp(viewModel: PlayerViewModel, activity: ComponentActivity) {
                                         )
                                     }
 
-                                    composable(SaturnTab.NOW_PLAYING.route) {
+                                    composable("now_playing") {
                                         NowPlayingScreen(
                                             track = currentTrack,
                                             isPlaying = isPlaying,
@@ -556,12 +451,39 @@ private fun SaturnApp(viewModel: PlayerViewModel, activity: ComponentActivity) {
                                             },
                                             onSetParam = { p, v -> viewModel.setParam(p, v) },
                                             onOpenCarMode = { navController.navigate("car_mode") },
+                                            onBack = { navController.popBackStack() },
                                             contentPadding = screenPadding
                                         )
                                     }
 
                                     composable(SaturnTab.SOUND.route) {
                                         SoundScreen(
+                                            dsp = dsp,
+                                            eqSlots = eqSlots,
+                                            activeEqSlot = activeEqSlot,
+                                            eqVersion = eqVersion,
+                                            activeOutputClass = activeOutputClass,
+                                            activePresetId = activePresetId,
+                                            userPresets = userPresets,
+                                            guardHint = guardHint,
+                                            onDismissGuardHint = { viewModel.dismissGuardHint() },
+                                            onApplyGuardFix = { viewModel.applyGuardFix() },
+                                            readSpectrum = viewModel::readSpectrumBins,
+                                            sampleEqCurve = viewModel::sampleEqCurve,
+                                            onSetParam = { p, v -> viewModel.setParam(p, v) },
+                                            onSetEqLayout = { viewModel.setEqSlotLayout(it) },
+                                            onSetEqSlotBand = { i, db -> viewModel.setEqSlotBand(i, db) },
+                                            onResetEqFlat = { viewModel.resetEqFlat() },
+                                            onApplyPreset = { viewModel.applyPreset(it) },
+                                            onSavePreset = { viewModel.saveCurrentPreset(it) },
+                                            onDeletePreset = { viewModel.deleteUserPreset(it) },
+                                            onOpenAdvanced = { navController.navigate("sound_advanced") { launchSingleTop = true } },
+                                            contentPadding = screenPadding
+                                        )
+                                    }
+
+                                    composable("sound_advanced") {
+                                        SoundAdvancedScreen(
                                             dsp = dsp,
                                             outputGain = outputGain,
                                             eqSlots = eqSlots,
@@ -597,11 +519,12 @@ private fun SaturnApp(viewModel: PlayerViewModel, activity: ComponentActivity) {
                                             onDeletePreset = { viewModel.deleteUserPreset(it) },
                                             onPickIr = { irPicker.launch(arrayOf("audio/*")) },
                                             onClearIr = { viewModel.clearConvolverIr() },
+                                            onBack = { navController.popBackStack() },
                                             contentPadding = screenPadding
                                         )
                                     }
 
-                                    composable("settings") {
+                                    composable(SaturnTab.SETTINGS.route) {
                                         SettingsScreen(
                                             settings = settings,
                                             dsp = dsp,
@@ -624,7 +547,10 @@ private fun SaturnApp(viewModel: PlayerViewModel, activity: ComponentActivity) {
                                                 settingsInitialCategory = SettingsCategory.SOUND_OUTPUT
                                                 settingsHighlightTitle = "Tune Guard"
                                             },
-                                            onOpenDrawer = { scope.launch { drawerState.open() } },
+                                            onWifiTransfer = {
+                                                infoDialog = "Wi-Fi Transfer" to
+                                                    "Embedded HTTP upload server will listen on port ${settings.wifiTransferPort} (auto-stop ${settings.wifiAutoStopMin} min). Configure port and PIN in Settings > Storage & Transfer."
+                                            },
                                             contentPadding = screenPadding
                                         )
                                     }
@@ -728,20 +654,16 @@ private fun SaturnApp(viewModel: PlayerViewModel, activity: ComponentActivity) {
                                                 isPlaying = isPlaying,
                                                 progress = prog,
                                                 onTogglePlay = { viewModel.togglePlayPause() },
-                                                onOpenNowPlaying = { navigateTab(SaturnTab.NOW_PLAYING) },
+                                                onOpenNowPlaying = ::openNowPlaying,
                                                 onNext = { viewModel.skipNext() },
                                                 onPrevious = { viewModel.skipPrevious() },
                                                 onLongPressSound = { showSoundPopover = true }
                                             )
                                         }
-                                        if (!isTablet) {
+                                        if (!isTablet && !isNowPlayingRoute) {
                                             GlassNavBar(
                                                 currentRoute = currentRoute,
                                                 onNavigate = ::navigateTab,
-                                                onOpenMore = { showMoreSheet = true },
-                                                isPlaying = isPlaying,
-                                                bassPulse = viewModel::readBassPulse,
-                                                bassPulseEnabled = settings.navBassPulseEnabled,
                                                 signatureActive = signatureActive,
                                                 scanning = scanning
                                             )
@@ -761,14 +683,6 @@ private fun SaturnApp(viewModel: PlayerViewModel, activity: ComponentActivity) {
                     )
                 }
             }
-            }
-        }
-
-        if (showMoreSheet) {
-            MoreSheetDialog(
-                onDismiss = { showMoreSheet = false },
-                onSelect = ::handleDrawerAction
-            )
         }
 
         if (showSoundPopover) {
@@ -783,16 +697,6 @@ private fun SaturnApp(viewModel: PlayerViewModel, activity: ComponentActivity) {
             )
         }
 
-        if (showQuitConfirm) {
-            QuitConfirmDialog(
-                onCancel = { showQuitConfirm = false },
-                onConfirmQuit = {
-                    showQuitConfirm = false
-                    viewModel.stopAndQuit(activity)
-                }
-            )
-        }
-
         infoDialog?.let { (title, body) ->
             GlassInfoDialog(
                 title = title,
@@ -801,7 +705,7 @@ private fun SaturnApp(viewModel: PlayerViewModel, activity: ComponentActivity) {
                 actionLabel = "Settings",
                 onAction = {
                     settingsInitialCategory = SettingsCategory.STORAGE_TRANSFER
-                    navController.navigate("settings") { launchSingleTop = true }
+                    navController.navigate(SaturnTab.SETTINGS.route) { launchSingleTop = true }
                 }
             )
         }

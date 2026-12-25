@@ -148,29 +148,22 @@ fun ChainStrip(
 }
 
 enum class SaturnTab(val route: String, val label: String, val icon: ImageVector) {
-    HOME("home", "Home", SaturnIcons.Home),
     LIBRARY("library", "Library", SaturnIcons.Library),
-    NOW_PLAYING("now_playing", "Playing", SaturnIcons.SaturnDisc),
     SOUND("sound", "Sound", SaturnIcons.Sliders),
-    MORE("more", "More", SaturnIcons.More)
+    SETTINGS("settings", "Settings", SaturnIcons.Settings)
 }
 
 /**
- * Floating glass navigation pill (Batch U5 + U6):
+ * Floating glass navigation pill (3 tabs: Library, Sound, Settings):
  * - 64 dp tall, 16 dp horizontal margin, RoundedCornerShape(50)
  * - Nearly opaque top-to-bottom navy gradient + crisp 1 px top edge so scrolled rows never bleed through
  * - Single sliding horizontal capsule pill (40 dp tall, min 56 dp wide, no overshoot spring)
- * - 24 dp icons, optional 10 sp label only on selected tab, bass pulse lambda read inside graphicsLayer only
  */
 @Composable
 fun GlassNavBar(
     currentRoute: String,
     onNavigate: (SaturnTab) -> Unit,
-    onOpenMore: () -> Unit,
     modifier: Modifier = Modifier,
-    isPlaying: Boolean = false,
-    bassPulse: () -> Float = { 0f },
-    bassPulseEnabled: Boolean = true,
     signatureActive: Boolean = false,
     scanning: Boolean = false
 ) {
@@ -190,19 +183,6 @@ fun GlassNavBar(
         )
     }
 
-    val spinDeg = if (isPlaying && !reduceMotion) {
-        val inf = rememberInfiniteTransition(label = "nav_saturn_spin")
-        val deg by inf.animateFloat(
-            initialValue = 0f,
-            targetValue = 360f,
-            animationSpec = infiniteRepeatable(tween(14_000, easing = LinearEasing), RepeatMode.Restart),
-            label = "nav_spin_deg"
-        )
-        deg
-    } else {
-        0f
-    }
-
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
@@ -215,7 +195,7 @@ fun GlassNavBar(
         contentAlignment = Alignment.CenterStart
     ) {
         val tabW = maxWidth / tabs.size
-        val pillWidth = (tabW - 8.dp).coerceAtLeast(56.dp)
+        val pillWidth = (tabW - 12.dp).coerceAtLeast(64.dp)
         val puckOffset by animateDpAsState(
             targetValue = tabW * activeIdx + (tabW - pillWidth) * 0.5f,
             animationSpec = if (reduceMotion) tween(0) else Motion.NoOvershootDp,
@@ -239,7 +219,6 @@ fun GlassNavBar(
         ) {
             tabs.forEach { tab ->
                 val selected = tab.route == currentRoute
-                val isCenter = tab == SaturnTab.NOW_PLAYING
                 val iconTint by animateColorAsState(
                     targetValue = if (selected) palette.textPrimary else palette.textTertiary,
                     animationSpec = tween(Motion.NAV_TINT_MS),
@@ -256,7 +235,7 @@ fun GlassNavBar(
                             onClickLabel = tab.label
                         ) {
                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            if (tab == SaturnTab.MORE) onOpenMore() else onNavigate(tab)
+                            onNavigate(tab)
                         },
                     contentAlignment = Alignment.Center
                 ) {
@@ -269,24 +248,7 @@ fun GlassNavBar(
                                 imageVector = tab.icon,
                                 contentDescription = tab.label,
                                 tint = iconTint,
-                                modifier = Modifier
-                                    .size(24.dp)
-                                    .then(
-                                        if (isCenter) {
-                                            Modifier.graphicsLayer {
-                                                val p = if (bassPulseEnabled && !reduceMotion && isPlaying) {
-                                                    1f + bassPulse().coerceIn(0f, 1f) * 0.08f
-                                                } else {
-                                                    1f
-                                                }
-                                                rotationZ = spinDeg
-                                                scaleX = p
-                                                scaleY = p
-                                            }
-                                        } else {
-                                            Modifier
-                                        }
-                                    )
+                                modifier = Modifier.size(22.dp)
                             )
                             if (tab == SaturnTab.SOUND && signatureActive) {
                                 Box(
