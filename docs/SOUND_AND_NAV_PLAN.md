@@ -1,7 +1,10 @@
 # Sound V2 and simple navigation (plan for AI Studio)
 
 Goal: Saturn sounds like the owner's reference V-shaped equalizer setup, is about as loud as other players, and is easy to navigate.
-Follow `AGENTS.md`. Do the phases in order, push after each one. Found by reading the code at `b434ddf`; nothing was built or measured.
+
+**Do the whole plan (S1, S2, N1, N2) in one session. Do not stop or ask between phases.** For this plan, this overrides the AGENTS.md limits of one task at a time, about 5 files per task and no other phases. The other AGENTS.md rules still apply. Work in the order below, commit after each phase so problems are easy to trace, and finish all four.
+
+Found by reading the code at `b434ddf`; nothing was built or measured.
 Paths: `cpp/` = `app/src/main/cpp/`, `kt/` = `app/src/main/java/com/saturn/player/`.
 
 ## Why it is quiet and chaotic now
