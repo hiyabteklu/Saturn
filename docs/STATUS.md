@@ -4,9 +4,7 @@
 **Current phase:** **Batch U (Smooth, Fast, Alive, U1–U13) implemented** on top of Batches A–E, Batch S (Signature Sound), and Batch N (App Shell, Drawers, Settings, Icon & Splash). **Fix V1 (sound persistence + heavy default profile) pushed.** Host C++ tests pass; Android/Kotlin/Compose build and device checks pending CI.
 
 ## Next task (single)
-Push is done: run GitHub Actions (`build-apk.yml` -> `saturn-debug-apk`), fix any Gradle/Kotlin compile errors, then run device checks:
-V1) change EQ/bass/gain, force-stop the app, reopen: every value is still there; V2) clear app data, first launch sounds heavy and clean (no clipping/pumping) on phone speaker; V3) master effects OFF then ON keeps edits.
-Then the older 10 checks: 1) scroll Library and Settings, no stutter; 2) favorite and heart toggle on/off and persist; 3) every switch flips back; 4) play to the end, press Play, restarts silently; 5) nav shows horizontal pill that glides; 6) mini player never shows text through it; 7) Saturn spins on play, eases on pause; 8) Tune Guard hint appears when stacking bass boosts; 9) first run shows 9 slides; 10) About reads clean and licences are intact.
+Do `docs/SOUND_AND_NAV_PLAN.md`, one phase per push, in order: S1, S2, N1, N2. Start with S1. Check the GitHub Actions APK build after each push. The earlier device checks (V1-V3 and the older 10) still apply.
 
 ## Fix V1 (2026-12-19)
 - **Cause of "settings reset":** only EQ slots + app settings were in DataStore. The 77 live DSP params and master gain were never saved, and the saved EQ slots were never pushed back into the engine at start (the engine always booted at C++ defaults).
